@@ -77,7 +77,7 @@ async function load(): Promise<ViceCore> {
   };
   const c = await mod.default();
   const abi: number = c._vice_abi_version();
-  if (abi !== 8) throw new Error(`WASM ABI mismatch: got ${abi}, want 8`);
+  if (abi !== 9) throw new Error(`WASM ABI mismatch: got ${abi}, want 9`);
   core = c;
   return c;
 }

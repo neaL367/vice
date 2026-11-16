@@ -56,6 +56,18 @@ export interface ViceCore {
     outPtr: number,
     eps: number,
   ) => number;
+  // ABI v9: signal-dependent noise tolerance, eps(y) = k*sqrt(a*y + b).
+  readonly _vice_upscale_noisy_shot: (
+    inPtr: number,
+    w: number,
+    h: number,
+    ch: number,
+    scale: number,
+    outPtr: number,
+    a: number,
+    b: number,
+    k: number,
+  ) => number;
   readonly _vice_upscale_progressive: (
     inPtr: number,
     w: number,

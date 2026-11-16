@@ -36,11 +36,13 @@ double reconstruct_noisy(const std::vector<double>& lr, int lw, int lh, int scal
   for (int t = 0; t < p.iters; t++) {
     box_downsample_into(x, hw, hh, scale, down);
     double se = 0.0;
+    const bool adaptive = p.k > 0.0;
     for (size_t i = 0; i < down.size(); i++) {
       double d = lr[i] - down[i];
       se += d * d;
-      if (d > p.eps) d -= p.eps;
-      else if (d < -p.eps) d += p.eps;
+      const double eps = adaptive ? p.k * std::sqrt(p.a * lr[i] + p.b) : p.eps;
+      if (d > eps) d -= eps;
+      else if (d < -eps) d += eps;
       else d = 0.0;
       rlr[i] = d;
     }

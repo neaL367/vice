@@ -331,11 +331,20 @@ vice::NoisyParams noisy_params(double eps) {
   return p;
 }
 
+vice::NoisyParams shot_params(double a, double b, double k) {
+  vice::NoisyParams p;
+  p.iters = 8;
+  p.eta2 = 0.5;
+  p.a = a;
+  p.b = b;
+  p.k = k;
+  return p;
+}
+
 // Stage policy mirrors the product path: 2 and 3 single-stage, 4 as 2->4,
 // 8 as 2->4->8, each stage fitting against the original observation.
 double noisy_channel(const std::vector<double>& lr, int w, int h, int scale,
-                     std::vector<double>& x, double eps) {
-  const vice::NoisyParams p = noisy_params(eps);
+                     std::vector<double>& x, const vice::NoisyParams& p) {
   if (scale == 2 || scale == 3) return vice::reconstruct_noisy(lr, w, h, scale, p, x);
   double worst = 0.0;
   std::vector<double> prior, init, stage_x;
@@ -365,7 +374,35 @@ int vice_upscale_noisy(const unsigned char* in, int w, int h, int ch, int scale,
   double worst = 0.0;
   for (int c = 0; c < ch; c++) {
     for (int i = 0; i < w * h; i++) lr[(size_t)i] = in[(size_t)i * ch + c];
-    worst = std::max(worst, noisy_channel(lr, w, h, scale, x, eps));
+    worst = std::max(worst, noisy_channel(lr, w, h, scale, x, noisy_params(eps)));
+    const int oh = h * scale;
+    for (int y = 0; y < oh; y++)
+      for (int x2 = 0; x2 < ow; x2++) {
+        const double v = x[(size_t)y * ow + x2];
+        const int q = (int)std::floor(v + 0.5);
+        out[(size_t)(y * ow + x2) * ch + c] =
+            (unsigned char)(q < 0 ? 0 : q > 255 ? 255 : q);
+      }
+  }
+  g_last_residual = worst;
+  return 0;
+}
+
+// Signal-dependent variant: eps(y) = k * sqrt(a*y + b) per sample, the shot-noise
+// shape. One constant eps has to be wrong somewhere in a real frame because the
+// noise level varies with signal; this follows it.
+int vice_upscale_noisy_shot(const unsigned char* in, int w, int h, int ch, int scale,
+                            unsigned char* out, double a, double b, double k) {
+  if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
+      (scale != 2 && scale != 3 && scale != 4 && scale != 8) || a < 0.0 || b < 0.0 || k <= 0.0)
+    return -1;
+  const int ow = w * scale;
+  std::vector<double> lr((size_t)w * h), x;
+  const vice::NoisyParams p = shot_params(a, b, k);
+  double worst = 0.0;
+  for (int c = 0; c < ch; c++) {
+    for (int i = 0; i < w * h; i++) lr[(size_t)i] = in[(size_t)i * ch + c];
+    worst = std::max(worst, noisy_channel(lr, w, h, scale, x, p));
     const int oh = h * scale;
     for (int y = 0; y < oh; y++)
       for (int x2 = 0; x2 < ow; x2++) {
@@ -389,7 +426,7 @@ int vice_upscale_noisy_u16(const unsigned short* in, int w, int h, int ch, int s
   double worst = 0.0;
   for (int c = 0; c < ch; c++) {
     for (int i = 0; i < w * h; i++) lr[(size_t)i] = in[(size_t)i * ch + c] / 257.0;
-    worst = std::max(worst, noisy_channel(lr, w, h, scale, x, eps / 257.0));
+    worst = std::max(worst, noisy_channel(lr, w, h, scale, x, noisy_params(eps / 257.0)));
     const int oh = h * scale;
     for (int y = 0; y < oh; y++)
       for (int x2 = 0; x2 < ow; x2++) {

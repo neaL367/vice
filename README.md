@@ -62,7 +62,10 @@ box projection) → integer-exact block quantization.
   **+0.29 dB** at σ 8 uniform noise and **+0.22/+0.48 dB** under realistic
   shot noise (σ 3→10 and σ 4.5→15), −0.03 dB when enabled with ε=0, and
   −0.19 dB if the level is over-declared. Mild noise (σ≈2.5) gains nothing,
-  which is why the mode only arms from ISO 800. Results carry a "sums waived" badge because this
+  which is why the mode only arms from ISO 800. A signal-dependent form
+  (`vice_upscale_noisy_shot`, ε(y) = k·√(a·y+b)) is implemented and gated but
+  not the shipped default: it measures +0.260/+0.487 dB against a per-image
+  tuned constant, i.e. robustness across ISO rather than a higher ceiling. Results carry a "sums waived" badge because this
   path deliberately does not downscale back to its input.
 - **Burst fusion.** Multi-frame sub-pixel registration with confidence gating,
   reconstructing a high-resolution frame from up to 8 low-light/burst captures.

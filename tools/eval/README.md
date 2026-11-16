@@ -187,6 +187,24 @@ So the mode pays only where it is needed — genuinely noisy frames — and the 
 eps tracks the noise level rather than sitting at a fixed value. That is the
 argument for taking it from EXIF ISO instead of a constant.
 
+### Signal-dependent threshold (ABI v9)
+
+`vice_upscale_noisy_shot` takes eps(y) = k·sqrt(a·y + b) instead of one number,
+matching how shot noise actually varies across a frame. Measured against a fixed
+eps that is *tuned per scenario* (an oracle — the fair test for the mechanism,
+not for the product):
+
+| shot sigma | best fixed eps | adaptive k=0.5 |
+|---|---|---|
+| 3 → 10 | +0.251 dB | +0.260 dB |
+| 4.5 → 15 | +0.482 dB | +0.487 dB |
+
+It is marginally better, and clearly better than a fixed eps that was *not*
+retuned (a single ε=4 across both cases gives +0.251/+0.439). The honest read:
+adaptive wins on robustness across the ISO range, not on peak quality, and it
+needs a sensor model (a, b) that is harder to obtain than a scalar. So it ships
+as an available, tested entry — the studio's shipped path still uses the scalar.
+
 ## ISO calibration (noise path)
 
 ```sh

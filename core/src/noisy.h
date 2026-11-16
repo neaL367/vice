@@ -18,7 +18,15 @@ namespace vice {
 struct NoisyParams {
   int iters = 8;
   double eta2 = 0.5;
-  double eps = 0.0;   // in the sample units of the observation (levels or 16-bit)
+  double eps = 0.0;   // constant level, in the sample units of the observation
+  // Signal-dependent form: eps(y) = k * sqrt(a*y + b), the shot-noise shape
+  // (variance grows with signal plus a read floor). Active when k > 0, which
+  // overrides eps. Measured behaviour: with shot noise the best constant eps
+  // sits near the peak sigma, so one number is always wrong somewhere in the
+  // frame; letting it follow y is what the physics actually looks like.
+  double a = 0.0;
+  double b = 0.0;
+  double k = 0.0;
 };
 
 // Returns the final RMS forward residual ||DHx - y|| in the same units.

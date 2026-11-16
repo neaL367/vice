@@ -15,7 +15,7 @@ extern "C" {
  * thread at a time (workers use separate threads, never shared calls).
  */
 
-#define VICE_ABI_VERSION 8u  /* v8: adds opt-in noise tolerance (guarantee waived) */
+#define VICE_ABI_VERSION 9u  /* v9: adds signal-dependent (shot) noise tolerance */
 #define VICE_ITERS 4
 
 unsigned vice_abi_version(void);
@@ -95,6 +95,13 @@ int vice_upscale_noisy(const uint8_t* in, int w, int h, int ch, int scale,
                        uint8_t* out, double eps);
 int vice_upscale_noisy_u16(const uint16_t* in, int w, int h, int ch, int scale,
                            uint16_t* out, double eps);
+
+/* ABI v9: signal-dependent noise tolerance. eps is not one number in a real
+ * frame -- shot noise grows with signal -- so this thresholds by
+ * eps(y) = k * sqrt(a*y + b) per sample (y in 0..255 levels, k typically 0.5).
+ * Same waiver as vice_upscale_noisy: no exact block sums. */
+int vice_upscale_noisy_shot(const uint8_t* in, int w, int h, int ch, int scale,
+                            uint8_t* out, double a, double b, double k);
 
 /* RMS forward residual ‖DHx−y‖ of the last vice_upscale* call, in levels
  * (shared by the 8-bit and 16-bit paths). */

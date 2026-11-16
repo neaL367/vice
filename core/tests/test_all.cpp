@@ -29,7 +29,7 @@ static double psnr(const std::vector<double>& a, const std::vector<double>& b) {
 }
 
 int main() {
-  CHECK(vice_abi_version() == 8u);
+  CHECK(vice_abi_version() == 9u);
 
   // Constants preserved by every kernel.
   for (auto k : {vice::Kernel::Nearest, vice::Kernel::Bilinear, vice::Kernel::Bicubic,
@@ -929,10 +929,40 @@ int main() {
     CHECK(vice_last_residual() >= 0.0);
   }
 
+  // ABI v9: signal-dependent threshold. eps(y) = k*sqrt(a*y+b) must be
+  // deterministic, keep the same waiver, and reject nonsense parameters.
+  {
+    const int w = 32, h = 32, CH = 1, s = 2, ow = w * s, oh = h * s;
+    std::vector<unsigned char> in((size_t)w * h);
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++)
+        in[(size_t)y * w + x] =
+            (unsigned char)std::max(0.0, std::min(255.0, 90.0 + 50.0 * std::sin(x / 4.0) + 40.0 * std::cos(y / 5.0)));
+    std::vector<unsigned char> a((size_t)ow * oh), b((size_t)ow * oh);
+    CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(), 0.4, 9.0, 0.5) == 0);
+    CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, b.data(), 0.4, 9.0, 0.5) == 0);
+    CHECK(a == b);
+    // The waiver still applies here: sums are not pinned.
+    long err = 0;
+    for (int by = 0; by < h; by++)
+      for (int bx = 0; bx < w; bx++) {
+        long sum = 0;
+        for (int dy = 0; dy < s; dy++)
+          for (int dx = 0; dx < s; dx++) sum += a[(size_t)(by * s + dy) * ow + bx * s + dx];
+        const long want = (long)s * s * in[(size_t)by * w + bx];
+        const long d = sum - want;
+        if (std::labs(d) > err) err = std::labs(d);
+      }
+    CHECK(err > 0);
+    CHECK(vice_upscale_noisy_shot(nullptr, w, h, CH, s, a.data(), 0.4, 9.0, 0.5) == -1);
+    CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(), -1.0, 9.0, 0.5) == -1);
+    CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(), 0.4, 9.0, 0.0) == -1);
+  }
+
   // H11 (dither): ordered Bayer 8×8 at quantization output.
   {
     // ABI bump check: must be 5 (already checked at top; keep here as H11 anchor).
-    CHECK(vice_abi_version() == 8u);
+    CHECK(vice_abi_version() == 9u);
 
     // mode=0 bit-identical to vice_upscale on flat 8×8 RGB image (all pixels=128).
     {
