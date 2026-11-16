@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { Controls } from "./controls";
 import { Dropzone } from "./dropzone";
 import { ImageStage } from "./image-stage";
-import { hasAlpha, type ExportFormat, type Scale, type StudioImage } from "./model";
+import { hasAlpha, type ExportFormat, type PreciseResult, type Scale, type StudioImage } from "./model";
+import { encodePrecisePng, preciseExportName } from "../../lib/precise";
 import { decodeFile, useStudioJob } from "./use-studio-job";
 import { useView } from "./use-view";
 import { fitsEightX } from "../../lib/engine";
@@ -97,7 +98,7 @@ export function Workspace() {
     return () => window.removeEventListener("paste", onPaste);
   }, []);
 
-  async function download(out: StudioImage, name: string, s: number) {
+  async function download(out: StudioImage, name: string, s: number, precise?: PreciseResult) {
     const mime =
       exportFormat === "webp"
         ? "image/webp"
@@ -108,6 +109,18 @@ export function Workspace() {
     const quality = exportFormat === "jpeg" ? 0.92 : exportFormat === "webp" ? 0.95 : undefined;
     const needBg = exportFormat === "jpeg" && hasAlpha(out);
     try {
+      // 16-bit sources export at full depth; the canvas path below would
+      // quantise them to 8 bits. PNG only — WebP/JPEG have no 16-bit form.
+      if (precise && exportFormat === "png") {
+        const bytes = await encodePrecisePng(precise.samples, precise.w, precise.h, precise.ch);
+        const pngBlob = new Blob([bytes as BlobPart], { type: "image/png" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(pngBlob);
+        a.download = preciseExportName(name, s);
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        return;
+      }
       let blob: Blob | null = null;
       if (typeof OffscreenCanvas === "function") {
         const stage = new OffscreenCanvas(out.w, out.h);
@@ -225,7 +238,7 @@ function ActiveWorkspace({
   pickError: string | null;
   onPickFiles: (fs: File[]) => void;
   onReset: () => void;
-  download: (out: StudioImage, name: string, s: number) => void;
+  download: (out: StudioImage, name: string, s: number, precise?: PreciseResult) => void;
   upscale: (s: Scale) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -475,6 +488,7 @@ function ActiveWorkspace({
           setScale={setScale}
           exportFormat={exportFormat}
           setExportFormat={setExportFormat}
+          precise={job.kind === "done" && Boolean(job.precise)}
           inDims={`${input.w}×${input.h}`}
           outDims={`${input.w * scale}×${input.h * scale}`}
           canUse8={fitsEightX(input.w, input.h)}
@@ -485,7 +499,7 @@ function ActiveWorkspace({
           onUpscale={() => void upscale(scale)}
           onCancel={onCancel}
           onDownload={() => {
-            if (job.kind === "done") download(job.output, job.name, job.scale);
+            if (job.kind === "done") download(job.output, job.name, job.scale, job.precise);
           }}
           onPickFiles={onPickFiles}
         />

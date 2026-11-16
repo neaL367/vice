@@ -38,6 +38,9 @@ box projection) → integer-exact block quantization.
   grid. Structure narrower than one 8-bit level survives end to end: on a 16-bit
   synthetic carrying 0.7-level detail the 16-bit path measures **62.29 dB**
   against **56.32 dB** for the 8-bit path (`node tools/eval/check-16bit.mjs`).
+  The studio takes 16-bit PNGs directly: samples are decoded at full depth
+  (canvas would round them), the result is badged **16-bit** and downloads as a
+  16-bit PNG. WebP/JPEG export stays 8-bit — neither format has a 16-bit form.
 - **Overshoot regularization (retuned 2026-11).** The R_edge penalty suppresses
   ringing by pulling pixels back inside the LR-derived envelope before each
   projection. Raising `REG_ETA2_DEFAULT` 0.05 → 0.50 lifted mean PSNR **+0.15 dB

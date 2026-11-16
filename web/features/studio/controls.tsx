@@ -9,6 +9,7 @@ export function Controls({
   setScale,
   exportFormat,
   setExportFormat,
+  precise,
   inDims,
   outDims,
   canUse8,
@@ -25,6 +26,8 @@ export function Controls({
   setScale: (s: Scale) => void;
   exportFormat: ExportFormat;
   setExportFormat: (f: ExportFormat) => void;
+  /** True when the result carries 16-bit samples for export. */
+  precise?: boolean;
   inDims: string;
   outDims: string;
   canUse8: boolean;
@@ -77,6 +80,14 @@ export function Controls({
           <span>{inDims}</span>
           <span aria-hidden="true" className="text-[#3a3632]">→</span>
           <span className="font-medium text-[#f5f4f0]">{outDims}</span>
+          {precise && (
+            <span
+              className="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10.5px] font-medium tracking-wide text-[#a8a29e]"
+              title="16-bit source: PNG download keeps full sample depth"
+            >
+              16-bit
+            </span>
+          )}
         </p>
 
         <div className="mx-1 hidden h-6 w-px bg-[#2a2724] sm:block" aria-hidden="true" />

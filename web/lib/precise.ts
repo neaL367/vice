@@ -72,6 +72,22 @@ export async function encodePrecisePng(
   return encodePng16(w, h, ch, samples);
 }
 
+// --- precise-source registry ------------------------------------------------
+// The studio carries a 16-bit source alongside its 8-bit preview. The preview is
+// what flows through the existing job state machine, so the source is keyed by
+// the preview's sample buffer: no extra field threaded through the UI, and the
+// entry disappears with the image.
+
+const preciseByPreview = new WeakMap<Uint8ClampedArray, PreciseSource>();
+
+export function registerPreciseSource(preview: Uint8ClampedArray, source: PreciseSource): void {
+  preciseByPreview.set(preview, source);
+}
+
+export function lookupPreciseSource(preview: Uint8ClampedArray): PreciseSource | undefined {
+  return preciseByPreview.get(preview);
+}
+
 export function preciseExportName(name: string, scale: number): string {
   const stem = name.replace(/\.[^.]+$/, "") || "image";
   return stem + "-" + scale + "x-16bit.png";

@@ -2,6 +2,14 @@
 
 export type Scale = 2 | 3 | 4 | 8;
 export type ExportFormat = "png" | "webp" | "jpeg";
+
+/** 16-bit reconstruction kept at full depth for export. */
+export interface PreciseResult {
+  samples: Uint16Array;
+  w: number;
+  h: number;
+  ch: 1 | 3 | 4;
+}
 export type ViewMode = "split" | "diff";
 
 export interface StudioImage {
@@ -23,6 +31,7 @@ export type Job =
       output: StudioImage;
       residual: number;
       ms: number;
+      precise?: PreciseResult;
     }
   | { kind: "error"; input: StudioImage | null; name: string; frames: StudioImage[] | null; message: string };
 

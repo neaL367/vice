@@ -1,8 +1,24 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import type { Job, Scale, StudioImage } from "./model";
+import type { Job, PreciseResult, Scale, StudioImage } from "./model";
 import { HALO, TILE, needsTiling } from "../../lib/engine";
+import {
+  lookupPreciseSource,
+  readPrecisePng,
+  registerPreciseSource,
+  toDisplayRgba,
+} from "../../lib/precise";
+
+interface WorkerDone16 {
+  type: "done16";
+  id: number;
+  data: Uint16Array;
+  w: number;
+  h: number;
+  residual: number;
+  ms: number;
+}
 
 interface WorkerDone {
   type: "done";
@@ -80,6 +96,9 @@ export function useStudioJob() {
     for (const { image } of images)
       if (image.w !== first.image.w || image.h !== first.image.h)
         throw new Error("Burst frames must share dimensions.");
+    for (const { image } of images)
+      if (lookupPreciseSource(image.data))
+        throw new Error("16-bit sources can't join a burst yet.");
     startTransition(() => {
       setJob({
         kind: "ready",
@@ -109,11 +128,14 @@ export function useStudioJob() {
         : null;
     setJob({ kind: "working", input, name, frames, scale, startedAt: Date.now(), progress: null });
     const id = ++idRef.current;
+    // A 16-bit source rides the same job lifecycle; only the worker call and
+    // the export change. Its samples are found by the preview's buffer identity.
+    const precise = lookupPreciseSource(input.data);
     const workers = ensurePool();
 
     try {
-      let done: WorkerDone;
-      if (scale !== 8 && !frames && needsTiling(input.w, input.h, scale)) {
+      let done: WorkerDone | WorkerDone16;
+      if (scale !== 8 && !frames && !precise && needsTiling(input.w, input.h, scale)) {
         // Parallel multi-worker tiled execution across CPU cores
         const t0 = performance.now();
         const w = input.w;
@@ -388,7 +410,7 @@ export function useStudioJob() {
             settled = true;
             cleanup();
             if (m.type === "error") reject(new Error(m.message));
-            else resolve(m as WorkerDone);
+            else resolve(m as WorkerDone | WorkerDone16);
           };
           const onErr = (ev: ErrorEvent) => {
             if (settled) return;
@@ -417,6 +439,14 @@ export function useStudioJob() {
               { type: "burst", id, frames: copies, w: input.w, h: input.h, scale },
               { transfer: copies.map((c) => c.buffer) },
             );
+          } else if (precise) {
+            // Copy before transferring: the registry must survive a re-run at
+            // another scale, and postMessage would detach the original buffer.
+            const copy = new Uint16Array(precise.samples);
+            primaryWorker.postMessage(
+              { type: "run16", id, samples: copy, w: input.w, h: input.h, ch: precise.ch, scale },
+              { transfer: [copy.buffer] },
+            );
           } else {
             const copy = new Uint8ClampedArray(input.data);
             primaryWorker.postMessage(
@@ -427,6 +457,23 @@ export function useStudioJob() {
         });
       }
 
+      // 16-bit results arrive as full-depth samples. The studio keeps an 8-bit
+      // preview for the viewport and the samples for export, so the comparison
+      // surface keeps working unchanged.
+      let output: StudioImage;
+      let preciseResult: PreciseResult | undefined;
+      if (done.type === "done16") {
+        const ch = precise?.ch ?? 4;
+        preciseResult = { samples: done.data, w: done.w, h: done.h, ch };
+        output = {
+          data: toDisplayRgba({ samples: done.data, w: done.w, h: done.h, ch }),
+          w: done.w,
+          h: done.h,
+        };
+      } else {
+        output = { data: done.data, w: done.w, h: done.h };
+      }
+
       startTransition(() => {
         if (!mountedRef.current) return;
         setJob({
@@ -435,9 +482,10 @@ export function useStudioJob() {
           name,
           frames,
           scale,
-          output: { data: done.data, w: done.w, h: done.h },
+          output,
           residual: done.residual,
           ms: done.ms,
+          precise: preciseResult,
         });
       });
     } catch (e: unknown) {
@@ -490,6 +538,16 @@ export function useStudioJob() {
 export async function decodeFile(
   f: File,
 ): Promise<{ image: StudioImage; name: string }> {
+  // 16-bit PNG: keep the samples. Canvas would round them to 8 bits here, which
+  // is exactly the precision the 16-bit engine path exists to preserve.
+  if (f.type === "image/png" || f.name.toLowerCase().endsWith(".png")) {
+    const precise = await readPrecisePng(f).catch(() => null);
+    if (precise) {
+      const preview = toDisplayRgba(precise);
+      registerPreciseSource(preview, precise);
+      return { image: { data: preview, w: precise.w, h: precise.h }, name: f.name };
+    }
+  }
   const bmp = await createImageBitmap(f);
   try {
     const cap = 2048;
