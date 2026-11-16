@@ -56,6 +56,31 @@ struct AutoImageResult {
 AutoImageResult upscale_auto_rgb(const unsigned char* in, int w, int h, int ch, int scale,
                                  unsigned char* out, const AutoIters& policy);
 
+// H13 (noise-tolerant data term, evaluated 2026-11, verdict: SHELVED — the
+// mechanism works, the parameter does not).
+// The loop pins every block mean to the observation, so sensor noise is baked
+// into the output. Replacing the exact constraint with |DHx - y| <= eps (soft
+// threshold on the residual, plain rounding at the end) measured on the Kodak
+// corpus at 2x, 12 images, PSNR vs clean truth:
+//   noise sigma 4   27.63 -> 27.63 (eps 2: +0.02; larger eps: -0.15)
+//   noise sigma 8   27.63 -> 27.96 (eps 4, 12 iters: +0.33)
+//   noise sigma 16  24.77 -> 25.60 (eps 8, 12 iters: +0.83)
+// On clean input eps=0 costs -0.02 dB. Cheap front-ends are worse where the
+// noise is moderate (3x3 blur + engine -1.52 dB, median -1.90 at sigma 8) but
+// blur matches the mode at sigma 16 (+0.92 vs +0.83).
+// Two hard limits. (1) It is INCOMPATIBLE with the exact-sum guarantee: noise
+// lives in the block means that the guarantee freezes. Attenuating only the
+// within-block null space (which does preserve exact integer sums) gains
+// exactly +0.00 dB at sigma 8 and -0.13 dB on clean input, so no
+// guarantee-preserving denoise exists here. (2) eps cannot be estimated from
+// the image: a calibrated MAD-of-laplacian estimator reads median 5.5 on CLEAN
+// LR (p90 12.8, max 15.3) against 11.5 on true sigma 8 — the distributions
+// overlap, so an automatic gate would fire on texture and suppress real
+// detail. Shipping this needs an external noise level (EXIF ISO is the
+// realistic source, or an explicit user toggle), plus a deliberate, documented
+// exception to the range guarantee. Reproduce: .scratch/probe/noisecmp.mjs,
+// atten.mjs, noiseest2.mjs.
+//
 // Guarded IBP: lanczos3 x0 (or explicit x0 when provided — used by staged
 // progressive reconstruction), T passes of x ← Π(clamp(x + BilinearUp(y − DHx))).
 // Clamp defaults to the observation range; an explicit [lo,hi] override keeps
