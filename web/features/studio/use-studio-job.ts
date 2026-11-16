@@ -10,6 +10,7 @@ import {
   toDisplayRgba,
 } from "../../lib/precise";
 import { upscaleTiled16, type Tile16Result, type Tile16Task } from "../../lib/tiling16";
+import { readIsoFromFile, registerIso } from "../../lib/exif";
 
 interface WorkerDone16 {
   type: "done16";
@@ -653,6 +654,7 @@ export async function decodeFile(
     if (precise) {
       const preview = toDisplayRgba(precise);
       registerPreciseSource(preview, precise);
+      registerIso(preview, await readIsoFromFile(f).catch(() => null));
       return { image: { data: preview, w: precise.w, h: precise.h }, name: f.name };
     }
   }
@@ -681,6 +683,9 @@ export async function decodeFile(
       ctx.drawImage(bmp, 0, 0, w, h);
       data = read(ctx);
     }
+    // EXIF ISO is the only honest source for a noise level (pixels cannot
+    // separate texture from noise); it rides along with the decoded buffer.
+    registerIso(data as Uint8ClampedArray, await readIsoFromFile(f).catch(() => null));
     return {
       image: { data: data as Uint8ClampedArray<ArrayBuffer>, w, h },
       name: f.name,

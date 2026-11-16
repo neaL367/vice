@@ -6,7 +6,7 @@ import { Dropzone } from "./dropzone";
 import { ImageStage } from "./image-stage";
 import { hasAlpha, type ExportFormat, type PreciseResult, type Scale, type StudioImage } from "./model";
 import { encodePrecisePng, preciseExportName } from "../../lib/precise";
-import { epsFromIso, readIsoFromFile } from "../../lib/exif";
+import { epsFromIso, lookupIso } from "../../lib/exif";
 import { decodeFile, useStudioJob } from "./use-studio-job";
 import { useView } from "./use-view";
 import { fitsEightX } from "../../lib/engine";
@@ -27,6 +27,20 @@ export function Workspace() {
   // is badged and the range guarantee is waived on that path.
   const [noiseIso, setNoiseIso] = useState<number | null>(null);
   const [noiseOn, setNoiseOn] = useState(false);
+
+  // Derive the noise setting from whatever input the job currently holds, which
+  // covers every entry path (drop, pick, paste) in one place.
+  const noiseSourceData = job.kind === "idle" ? null : job.input?.data ?? null;
+  useEffect(() => {
+    if (!noiseSourceData) {
+      setNoiseIso(null);
+      setNoiseOn(false);
+      return;
+    }
+    const iso = lookupIso(noiseSourceData)?.iso ?? null;
+    setNoiseIso(iso);
+    setNoiseOn((iso ?? 0) >= 800);
+  }, [noiseSourceData]);
   // Replace-path failures (dock picker, header picker, drop, paste) must
   // never fail silent — a dead "nothing happens" is worse than an error.
   const [pickError, setPickError] = useState<string | null>(null);
@@ -43,14 +57,6 @@ export function Workspace() {
     }
     try {
       const { image, name } = await decodeFile(f);
-      try {
-        const exif = await readIsoFromFile(f);
-        setNoiseIso(exif?.iso ?? null);
-        setNoiseOn((exif?.iso ?? 0) >= 800);
-      } catch {
-        setNoiseIso(null);
-        setNoiseOn(false);
-      }
       setPickError(null);
       setInstance((n) => n + 1);
       openImage(image, name);

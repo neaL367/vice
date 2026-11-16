@@ -345,8 +345,8 @@ export async function upscaleImageNoisy(
   eps: number,
 ): Promise<UpscaleResult> {
   const c = await load();
-  if (scale !== 8 && needsTiling(w, h, scale))
-    throw new Error("Noise tolerance runs whole-image only; use a smaller image or 2×–4× on a small one.");
+  // Whole-image by design (there is no ranged noisy entry yet), but the real
+  // constraint is memory, not the tiling threshold: 768x512 at 2x is ~37 MB.
   const peak = estimatePeakBytes(w, h, scale);
   if (peak > PEAK_CAP_BYTES)
     throw new Error(`Too large for this device at ${scale}× (≈${Math.round(peak / 1048576)}MB working set).`);

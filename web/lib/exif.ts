@@ -9,6 +9,18 @@
 // sensor noise grows roughly with sqrt(ISO), and the engine wants eps around
 // half sigma (measured best at sigma 8 -> eps 4).
 
+const isoByImage = new WeakMap<Uint8ClampedArray, ExifIso>();
+
+/** Attach the source's EXIF ISO to its decoded preview buffer. */
+export function registerIso(preview: Uint8ClampedArray, info: ExifIso | null): void {
+  if (info) isoByImage.set(preview, info);
+}
+
+/** Look up the EXIF ISO attached to a decoded image, if any. */
+export function lookupIso(preview: Uint8ClampedArray): ExifIso | null {
+  return isoByImage.get(preview) ?? null;
+}
+
 export interface ExifIso {
   iso: number;
   /** Declared noise level in 8-bit sample units, ready for vice_upscale_noisy. */
