@@ -77,7 +77,7 @@ async function load(): Promise<ViceCore> {
   };
   const c = await mod.default();
   const abi: number = c._vice_abi_version();
-  if (abi !== 7) throw new Error(`WASM ABI mismatch: got ${abi}, want 7`);
+  if (abi !== 8) throw new Error(`WASM ABI mismatch: got ${abi}, want 8`);
   core = c;
   return c;
 }
@@ -329,6 +329,49 @@ export async function upscaleTile16(
 ): Promise<{ data: Uint16Array; validW: number; validH: number; residual: number }> {
   const c = await load();
   return tile16WithCore(c, samples, pw, ph, scale, ranges, vx0, vy0, vx1, vy1, px0, py0, ch);
+}
+
+/**
+ * Noise-tolerant upscale (ABI v8, opt-in). eps is the declared noise level in
+ * 8-bit sample units; this path deliberately waives the exact block-sum
+ * guarantee (see core/include/vice.h), because that guarantee is what pins
+ * sensor noise into the output.
+ */
+export async function upscaleImageNoisy(
+  input: Uint8ClampedArray,
+  w: number,
+  h: number,
+  scale: Scale,
+  eps: number,
+): Promise<UpscaleResult> {
+  const c = await load();
+  if (scale !== 8 && needsTiling(w, h, scale))
+    throw new Error("Noise tolerance runs whole-image only; use a smaller image or 2×–4× on a small one.");
+  const peak = estimatePeakBytes(w, h, scale);
+  if (peak > PEAK_CAP_BYTES)
+    throw new Error(`Too large for this device at ${scale}× (≈${Math.round(peak / 1048576)}MB working set).`);
+  const t0 = performance.now();
+  const ow = w * scale;
+  const oh = h * scale;
+  const pin = c._malloc(input.length);
+  const pout = c._malloc(ow * oh * 4);
+  if (!pin || !pout) {
+    if (pin) c._free(pin);
+    if (pout) c._free(pout);
+    throw new Error("WASM out of memory while allocating buffers");
+  }
+  try {
+    c.HEAPU8.set(input, pin);
+    const rc: number = c._vice_upscale_noisy(pin, w, h, 4, scale, pout, eps);
+    if (rc !== 0) throw new Error(`vice_upscale_noisy failed: ${rc}`);
+    const residual: number = c._vice_last_residual();
+    const data = new Uint8ClampedArray(ow * oh * 4);
+    data.set(c.HEAPU8.subarray(pout, pout + ow * oh * 4));
+    return { data: data as Uint8ClampedArray<ArrayBuffer>, w: ow, h: oh, residual, ms: performance.now() - t0 };
+  } finally {
+    c._free(pin);
+    c._free(pout);
+  }
 }
 
 /**

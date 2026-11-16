@@ -114,7 +114,7 @@ export function useStudioJob() {
     setJob({ kind: "idle" });
   }
 
-  async function upscale(scale: Scale) {
+  async function upscale(scale: Scale, opts?: { eps?: number }) {
     const cur = curRef.current;
     if (!cur || cur.kind === "working") return;
     const input =
@@ -132,6 +132,8 @@ export function useStudioJob() {
     // A 16-bit source rides the same job lifecycle; only the worker call and
     // the export change. Its samples are found by the preview's buffer identity.
     const precise = lookupPreciseSource(input.data);
+    // Opt-in noise tolerance: 8-bit, whole-image, no burst, no 16-bit source.
+    const noisyEps = !precise && !frames && opts?.eps && opts.eps > 0 ? opts.eps : 0;
     const workers = ensurePool();
 
     try {
@@ -234,7 +236,7 @@ export function useStudioJob() {
           ms: performance.now() - t0,
         };
       } else
-      if (scale !== 8 && !frames && !precise && needsTiling(input.w, input.h, scale)) {
+      if (scale !== 8 && !frames && !precise && !noisyEps && needsTiling(input.w, input.h, scale)) {
         // Parallel multi-worker tiled execution across CPU cores
         const t0 = performance.now();
         const w = input.w;
@@ -546,6 +548,12 @@ export function useStudioJob() {
               { type: "run16", id, samples: copy, w: input.w, h: input.h, ch: precise.ch, scale },
               { transfer: [copy.buffer] },
             );
+          } else if (noisyEps > 0) {
+            const copy = new Uint8ClampedArray(input.data);
+            primaryWorker.postMessage(
+              { type: "runNoisy", id, pixels: copy, w: input.w, h: input.h, scale, eps: noisyEps },
+              { transfer: [copy.buffer] },
+            );
           } else {
             const copy = new Uint8ClampedArray(input.data);
             primaryWorker.postMessage(
@@ -585,6 +593,7 @@ export function useStudioJob() {
           residual: done.residual,
           ms: done.ms,
           precise: preciseResult,
+          noisyEps: noisyEps > 0 ? noisyEps : undefined,
         });
       });
     } catch (e: unknown) {

@@ -32,6 +32,8 @@ export type Job =
       residual: number;
       ms: number;
       precise?: PreciseResult;
+      /** Non-zero when the result used the opt-in noise path (guarantee waived). */
+      noisyEps?: number;
     }
   | { kind: "error"; input: StudioImage | null; name: string; frames: StudioImage[] | null; message: string };
 

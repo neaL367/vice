@@ -5,6 +5,7 @@ import {
   upscaleBurst,
   upscaleImage,
   upscaleImage16,
+  upscaleImageNoisy,
   upscaleTile,
   upscaleTile16,
 } from "../lib/engine";
@@ -36,6 +37,16 @@ export type Run16Msg = {
   h: number;
   ch: 1 | 3 | 4;
   scale: Scale;
+};
+
+export type RunNoisyMsg = {
+  type: "runNoisy";
+  id: number;
+  pixels: Uint8ClampedArray<ArrayBuffer>;
+  w: number;
+  h: number;
+  scale: Scale;
+  eps: number;
 };
 
 export type Tile16Msg = {
@@ -74,9 +85,21 @@ export type TileMsg = {
 };
 
 self.onmessage = async (
-  ev: MessageEvent<RunMsg | Run16Msg | BurstMsg | TileMsg | Tile16Msg>,
+  ev: MessageEvent<RunMsg | Run16Msg | RunNoisyMsg | BurstMsg | TileMsg | Tile16Msg>,
 ) => {
   const msg = ev.data;
+  if (msg.type === "runNoisy") {
+    try {
+      const r = await upscaleImageNoisy(msg.pixels, msg.w, msg.h, msg.scale, msg.eps);
+      self.postMessage(
+        { type: "done", id: msg.id, data: r.data, w: r.w, h: r.h, residual: r.residual, ms: r.ms },
+        { transfer: [r.data.buffer] },
+      );
+    } catch (e) {
+      self.postMessage({ type: "error", id: msg.id, message: String(e) });
+    }
+    return;
+  }
   if (msg.type === "tile16") {
     try {
       const r = await upscaleTile16(

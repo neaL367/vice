@@ -10,6 +10,10 @@ export function Controls({
   exportFormat,
   setExportFormat,
   precise,
+  noiseIso,
+  noiseOn,
+  setNoiseOn,
+  noisy,
   inDims,
   outDims,
   canUse8,
@@ -28,6 +32,12 @@ export function Controls({
   setExportFormat: (f: ExportFormat) => void;
   /** True when the result carries 16-bit samples for export. */
   precise?: boolean;
+  /** EXIF ISO of the current source, null when absent. */
+  noiseIso: number | null;
+  noiseOn: boolean;
+  setNoiseOn: (on: boolean) => void;
+  /** True when the shown result came from the noise-tolerant path. */
+  noisy?: boolean;
   inDims: string;
   outDims: string;
   canUse8: boolean;
@@ -76,10 +86,33 @@ export function Controls({
           })}
         </div>
 
+        {noiseIso !== null && (
+          <button
+            onClick={() => setNoiseOn(!noiseOn)}
+            aria-pressed={noiseOn}
+            title={`EXIF ISO ${noiseIso}: arm the noise-tolerant path. Block sums are waived, so the result does not downscale back to the input.`}
+            className={`vx-pop min-h-[32px] rounded-full px-3 text-[12.5px] font-medium ${
+              noiseOn
+                ? "bg-[#2a1512] text-[#ff9d94] ring-1 ring-[#5a2b27] ring-inset"
+                : "text-[#a8a29e] hover:bg-white/[0.06] hover:text-[#f5f4f0]"
+            }`}
+          >
+            Noise · ISO {noiseIso}
+          </button>
+        )}
+
         <p className="hidden items-center gap-1.5 font-mono text-[12px] text-[#a8a29e] tabular-nums sm:flex">
           <span>{inDims}</span>
           <span aria-hidden="true" className="text-[#3a3632]">→</span>
           <span className="font-medium text-[#f5f4f0]">{outDims}</span>
+          {noisy && (
+            <span
+              className="rounded-full bg-[#2a1512] px-1.5 py-0.5 text-[10.5px] font-medium tracking-wide text-[#ff9d94]"
+              title="Reconstructed with the noise-tolerant path: block sums are not exact, so this result does not downscale back to the input."
+            >
+              noise · sums waived
+            </span>
+          )}
           {precise && (
             <span
               className="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10.5px] font-medium tracking-wide text-[#a8a29e]"

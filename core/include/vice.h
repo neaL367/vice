@@ -15,7 +15,7 @@ extern "C" {
  * thread at a time (workers use separate threads, never shared calls).
  */
 
-#define VICE_ABI_VERSION 7u  /* v7: adds ranged 16-bit (tiled) reconstruction */
+#define VICE_ABI_VERSION 8u  /* v8: adds opt-in noise tolerance (guarantee waived) */
 #define VICE_ITERS 4
 
 unsigned vice_abi_version(void);
@@ -76,6 +76,25 @@ int vice_upscale_u16(const uint16_t* in, int w, int h, int ch, int scale, uint16
  * range is in 16-bit sample units (0..65535), not the engine's internal levels. */
 int vice_upscale_ranged_u16(const uint16_t* in, int w, int h, int ch, int scale,
                             uint16_t* out, const double* clamp_lo_hi);
+
+/* ABI v8: noise tolerance, OPT-IN and NOT covered by the range guarantee.
+ *
+ * The default entries pin every block mean to the observation, which bakes
+ * sensor noise into the output. These relax the data term to |DHx - y| <= eps
+ * instead (soft-thresholded before back-projection, no projection after), so
+ * block sums are deliberately NOT exact and the result does not downscale back
+ * to the input. eps is the declared noise level in the buffer's own sample units
+ * (0..255 or 0..65535); pass 0 to reduce to plain (unprojected) back-projection.
+ *
+ * Measured on the Kodak corpus with synthetic noise (see tools/eval/check-noise.mjs):
+ * +0.33 dB at sigma 8 and +0.83 dB at sigma 16 when eps is near the true level,
+ * against a clean-input cost of about 0.02 dB. eps is NOT estimated in-engine —
+ * it must come from the caller (the studio derives it from EXIF ISO). Scales
+ * 2, 3, 4, 8 (4 and 8 staged). */
+int vice_upscale_noisy(const uint8_t* in, int w, int h, int ch, int scale,
+                       uint8_t* out, double eps);
+int vice_upscale_noisy_u16(const uint16_t* in, int w, int h, int ch, int scale,
+                           uint16_t* out, double eps);
 
 /* RMS forward residual ‖DHx−y‖ of the last vice_upscale* call, in levels
  * (shared by the 8-bit and 16-bit paths). */

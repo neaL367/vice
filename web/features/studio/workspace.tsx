@@ -6,6 +6,7 @@ import { Dropzone } from "./dropzone";
 import { ImageStage } from "./image-stage";
 import { hasAlpha, type ExportFormat, type PreciseResult, type Scale, type StudioImage } from "./model";
 import { encodePrecisePng, preciseExportName } from "../../lib/precise";
+import { epsFromIso, readIsoFromFile } from "../../lib/exif";
 import { decodeFile, useStudioJob } from "./use-studio-job";
 import { useView } from "./use-view";
 import { fitsEightX } from "../../lib/engine";
@@ -22,6 +23,10 @@ export function Workspace() {
   const { job, openImage, openBurst, reset, upscale, cancel } = useStudioJob();
   const [scale, setScale] = useState<Scale>(2);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("png");
+  // Opt-in noise tolerance. Auto-armed at ISO 800+, never silently: the result
+  // is badged and the range guarantee is waived on that path.
+  const [noiseIso, setNoiseIso] = useState<number | null>(null);
+  const [noiseOn, setNoiseOn] = useState(false);
   // Replace-path failures (dock picker, header picker, drop, paste) must
   // never fail silent — a dead "nothing happens" is worse than an error.
   const [pickError, setPickError] = useState<string | null>(null);
@@ -38,6 +43,14 @@ export function Workspace() {
     }
     try {
       const { image, name } = await decodeFile(f);
+      try {
+        const exif = await readIsoFromFile(f);
+        setNoiseIso(exif?.iso ?? null);
+        setNoiseOn((exif?.iso ?? 0) >= 800);
+      } catch {
+        setNoiseIso(null);
+        setNoiseOn(false);
+      }
       setPickError(null);
       setInstance((n) => n + 1);
       openImage(image, name);
@@ -211,6 +224,9 @@ export function Workspace() {
       download={download}
       upscale={upscale}
       onCancel={cancel}
+      noiseIso={noiseIso}
+      noiseOn={noiseOn}
+      setNoiseOn={setNoiseOn}
     />
   );
 }
@@ -228,6 +244,9 @@ function ActiveWorkspace({
   download,
   upscale,
   onCancel,
+  noiseIso,
+  noiseOn,
+  setNoiseOn,
 }: {
   input: StudioImage;
   job: Exclude<ReturnType<typeof useStudioJob>["job"], { kind: "idle" }>;
@@ -239,7 +258,10 @@ function ActiveWorkspace({
   onPickFiles: (fs: File[]) => void;
   onReset: () => void;
   download: (out: StudioImage, name: string, s: number, precise?: PreciseResult) => void;
-  upscale: (s: Scale) => Promise<void>;
+  noiseIso: number | null;
+  noiseOn: boolean;
+  setNoiseOn: (on: boolean) => void;
+  upscale: (s: Scale, opts?: { eps?: number }) => Promise<void>;
   onCancel: () => void;
 }) {
   const result = job.kind === "done" ? job.output : null;
@@ -489,6 +511,10 @@ function ActiveWorkspace({
           exportFormat={exportFormat}
           setExportFormat={setExportFormat}
           precise={job.kind === "done" && Boolean(job.precise)}
+          noiseIso={noiseIso}
+          noiseOn={noiseOn}
+          setNoiseOn={setNoiseOn}
+          noisy={job.kind === "done" && Boolean(job.noisyEps)}
           inDims={`${input.w}×${input.h}`}
           outDims={`${input.w * scale}×${input.h * scale}`}
           canUse8={fitsEightX(input.w, input.h)}
@@ -496,7 +522,9 @@ function ActiveWorkspace({
           canRun={job.kind === "ready" || job.kind === "done"}
           working={working}
           canDownload={job.kind === "done"}
-          onUpscale={() => void upscale(scale)}
+          onUpscale={() =>
+            void upscale(scale, { eps: noiseOn && noiseIso ? epsFromIso(noiseIso) : 0 })
+          }
           onCancel={onCancel}
           onDownload={() => {
             if (job.kind === "done") download(job.output, job.name, job.scale, job.precise);

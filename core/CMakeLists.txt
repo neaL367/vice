@@ -9,6 +9,7 @@ add_library(vice STATIC
   src/descriptors.cpp
   src/regularization.cpp
   src/ibp.cpp
+  src/noisy.cpp
   src/progressive.cpp
   src/burst.cpp
   src/color.cpp

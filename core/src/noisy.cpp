@@ -1,0 +1,63 @@
+#include "noisy.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "forward.h"
+#include "kernels.h"
+#include "regularization.h"
+
+namespace vice {
+
+double reconstruct_noisy(const std::vector<double>& lr, int lw, int lh, int scale,
+                         const NoisyParams& p, std::vector<double>& x,
+                         const double* clamp_lo_hi, const std::vector<double>* x0) {
+  const int hw = lw * scale;
+  const int hh = lh * scale;
+  const size_t n = (size_t)hw * hh;
+
+  double lo = 1e300, hi = -1e300;
+  for (double v : lr) {
+    lo = std::min(lo, v);
+    hi = std::max(hi, v);
+  }
+  if (clamp_lo_hi) {
+    lo = clamp_lo_hi[0];
+    hi = clamp_lo_hi[1];
+  }
+
+  x = (x0 && x0->size() == n) ? *x0 : upsample(lr, lw, lh, scale, Kernel::Lanczos3);
+  RegMaps maps = regularization_maps(lr, lw, lh, scale);
+  UpsamplePlan bilinear = make_upsample_plan(lw, lh, scale, Kernel::Bilinear);
+  RegScratch scratch;
+
+  std::vector<double> down, rlr((size_t)lw * lh), corr, corrected, reg;
+  double residual = 0.0;
+  for (int t = 0; t < p.iters; t++) {
+    box_downsample_into(x, hw, hh, scale, down);
+    double se = 0.0;
+    for (size_t i = 0; i < down.size(); i++) {
+      double d = lr[i] - down[i];
+      se += d * d;
+      if (d > p.eps) d -= p.eps;
+      else if (d < -p.eps) d += p.eps;
+      else d = 0.0;
+      rlr[i] = d;
+    }
+    residual = std::sqrt(se / down.size());
+    // The horizontal buffer doubles as scratch: it is overwritten on the next
+    // pass before being read again.
+    upsample_apply(bilinear, rlr, corr, down);
+    corrected.resize(n);
+    for (size_t i = 0; i < n; i++) corrected[i] = x[i] + corr[i];
+    regularization_step(corrected, hw, hh, maps, 0.0, p.eta2, reg, scratch);
+    for (size_t i = 0; i < n; i++) {
+      double v = corrected[i] - reg[i];
+      corrected[i] = v < lo ? lo : v > hi ? hi : v;
+    }
+    x.swap(corrected);
+  }
+  return residual;
+}
+
+}  // namespace vice

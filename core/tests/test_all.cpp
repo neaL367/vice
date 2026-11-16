@@ -29,7 +29,7 @@ static double psnr(const std::vector<double>& a, const std::vector<double>& b) {
 }
 
 int main() {
-  CHECK(vice_abi_version() == 7u);
+  CHECK(vice_abi_version() == 8u);
 
   // Constants preserved by every kernel.
   for (auto k : {vice::Kernel::Nearest, vice::Kernel::Bilinear, vice::Kernel::Bicubic,
@@ -874,10 +874,65 @@ int main() {
     CHECK(vice_upscale_ranged_u16(nullptr, tw, h, CH, s, tileOut.data(), range) == -1);
   }
 
+  // ABI v8: noise tolerance is opt-in and deliberately waives the sum contract.
+  {
+    const int w = 32, h = 32, CH = 1, s = 2, ow = w * s, oh = h * s;
+    std::vector<unsigned char> clean((size_t)w * h), in((size_t)w * h);
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++)
+        clean[(size_t)y * w + x] =
+            (unsigned char)std::max(0.0, std::min(255.0, 128.0 + 60.0 * std::sin(x / 3.0) + 40.0 * std::cos(y / 4.0)));
+    // Deterministic pseudo-gaussian noise, sigma = 12 levels.
+    unsigned st = 12345u;
+    auto rnd = [&]() {
+      st = st * 1664525u + 1013904223u;
+      return ((st >> 16) & 0xffff) / 65535.0;
+    };
+    for (size_t i = 0; i < clean.size(); i++) {
+      const double n = (rnd() + rnd() + rnd() + rnd() - 2.0) * 12.0;
+      in[i] = (unsigned char)std::max(0.0, std::min(255.0, clean[i] + n));
+    }
+
+    std::vector<unsigned char> exact((size_t)ow * oh), noisy((size_t)ow * oh);
+    CHECK(vice_upscale(in.data(), w, h, CH, s, exact.data()) == 0);
+    CHECK(vice_upscale_noisy(in.data(), w, h, CH, s, noisy.data(), 12.0) == 0);
+
+    // The default path keeps block sums exact; the noisy one does not — that is
+    // the documented trade, so assert it rather than leaving it implicit.
+    long exactErr = 0, noisyErr = 0;
+    for (int by = 0; by < h; by++)
+      for (int bx = 0; bx < w; bx++) {
+        long sumE = 0, sumN = 0;
+        for (int dy = 0; dy < s; dy++)
+          for (int dx = 0; dx < s; dx++) {
+            sumE += exact[(size_t)(by * s + dy) * ow + bx * s + dx];
+            sumN += noisy[(size_t)(by * s + dy) * ow + bx * s + dx];
+          }
+        const long want = (long)s * s * in[(size_t)by * w + bx];
+        exactErr = std::max(exactErr, std::labs(sumE - want));
+        noisyErr = std::max(noisyErr, std::labs(sumN - want));
+      }
+    CHECK(exactErr == 0);
+    CHECK(noisyErr > 0);
+
+    // Deterministic, and the guards mirror the default entries.
+    std::vector<unsigned char> again((size_t)ow * oh);
+    CHECK(vice_upscale_noisy(in.data(), w, h, CH, s, again.data(), 12.0) == 0);
+    CHECK(again == noisy);
+    CHECK(vice_upscale_noisy(nullptr, w, h, CH, s, again.data(), 12.0) == -1);
+    CHECK(vice_upscale_noisy(in.data(), w, h, CH, 5, again.data(), 12.0) == -1);
+    CHECK(vice_upscale_noisy(in.data(), w, h, CH, s, again.data(), -1.0) == -1);
+
+    // 16-bit sibling: same contract, sample units are 0..65535.
+    std::vector<unsigned short> in16((size_t)w * h, 30000), out16((size_t)ow * oh);
+    CHECK(vice_upscale_noisy_u16(in16.data(), w, h, CH, s, out16.data(), 3000.0) == 0);
+    CHECK(vice_last_residual() >= 0.0);
+  }
+
   // H11 (dither): ordered Bayer 8×8 at quantization output.
   {
     // ABI bump check: must be 5 (already checked at top; keep here as H11 anchor).
-    CHECK(vice_abi_version() == 7u);
+    CHECK(vice_abi_version() == 8u);
 
     // mode=0 bit-identical to vice_upscale on flat 8×8 RGB image (all pixels=128).
     {

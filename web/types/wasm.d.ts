@@ -46,6 +46,16 @@ export interface ViceCore {
     outPtr: number,
     clampLoHiPtr: number,
   ) => number;
+  // ABI v8: opt-in noise tolerance (guarantee waived on this path).
+  readonly _vice_upscale_noisy: (
+    inPtr: number,
+    w: number,
+    h: number,
+    ch: number,
+    scale: number,
+    outPtr: number,
+    eps: number,
+  ) => number;
   readonly _vice_upscale_progressive: (
     inPtr: number,
     w: number,

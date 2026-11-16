@@ -54,6 +54,14 @@ box projection) → integer-exact block quantization.
   the case it exists for. The ±0.25-level cap is too small to pull a real block
   boundary back while the ratio gate fires on natural 8-grid content. `kDeblockEta3`
   in `api.cpp` re-enables it for experiments.
+- **Noise tolerance (opt-in, ABI v8).** Noisy input is where the range guarantee
+  costs the most: pinning every block mean to the observation pins the noise too.
+  `vice_upscale_noisy` relaxes the data term to |DHx−y| ≤ ε instead, and the
+  studio arms it from **EXIF ISO** (never from pixel statistics — a clean texture
+  reads as noisy as a real ISO 3200 frame). Measured on the Kodak corpus at 2×:
+  **+0.29 dB** at σ 8 with ε≈σ/2, −0.03 dB when enabled with ε=0, and −0.19 dB if
+  the level is over-declared. Results carry a "sums waived" badge because this
+  path deliberately does not downscale back to its input.
 - **Burst fusion.** Multi-frame sub-pixel registration with confidence gating,
   reconstructing a high-resolution frame from up to 8 low-light/burst captures.
 - **High-throughput 4K pipeline.** Zero-allocation IBP inner loop with precomputed

@@ -155,6 +155,18 @@ least +1 dB over the 8-bit path. Current numbers: 62.29 dB vs 56.32 dB
 (+5.98), sums exact, residual 1.0e-14. It also checks the ABI version, so it
 fails loudly if the WASM and the JS layer drift apart.
 
+## Noise gate
+
+```sh
+bun tools/eval/check-noise.mjs
+```
+
+Holds the three claims of the opt-in noise path: enabling it with ε=0 costs
+<0.10 dB on clean input, ε≈σ/2 gains >0.10 dB on σ=8 noisy input (currently
++0.29), and the EXIF ISO reader plus ISO→ε mapping are sane. It also reports the
+deliberate downside — over-declaring ε on a clean image costs 0.19 dB — because
+that is the risk the UI has to communicate.
+
 ## Web 16-bit data path
 
 ```sh

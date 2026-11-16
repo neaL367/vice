@@ -5,6 +5,8 @@
 #include "color.h"
 #include "dither.h"
 #include "ibp.h"
+#include "kernels.h"
+#include "noisy.h"
 #include "progressive.h"
 
 namespace {
@@ -309,6 +311,93 @@ int vice_upscale_ranged_u16(const unsigned short* in, int w, int h, int ch, int 
                              clamp_lo_hi[(size_t)c * 2 + 1] / 257.0};
     worst = std::max(worst,
                      upscale_channel_u16(lr, in, w, h, scale, out, ow, ch, c, range));
+  }
+  g_last_residual = worst;
+  return 0;
+}
+
+
+// ABI v8: noise tolerance (opt-in). See noisy.h — this path deliberately does
+// NOT honour the exact block-sum guarantee, because that guarantee is what pins
+// sensor noise into the output. eps is the declared noise level in the sample
+// units of the buffer (0..255 or 0..65535); it is soft-thresholded out of the
+// data term and nothing is projected afterwards.
+namespace {
+vice::NoisyParams noisy_params(double eps) {
+  vice::NoisyParams p;
+  p.iters = 8;
+  p.eta2 = 0.5;
+  p.eps = eps;
+  return p;
+}
+
+// Stage policy mirrors the product path: 2 and 3 single-stage, 4 as 2->4,
+// 8 as 2->4->8, each stage fitting against the original observation.
+double noisy_channel(const std::vector<double>& lr, int w, int h, int scale,
+                     std::vector<double>& x, double eps) {
+  const vice::NoisyParams p = noisy_params(eps);
+  if (scale == 2 || scale == 3) return vice::reconstruct_noisy(lr, w, h, scale, p, x);
+  double worst = 0.0;
+  std::vector<double> prior, init, stage_x;
+  for (int stage = 2;; stage *= 2) {
+    const std::vector<double>* initp = nullptr;
+    if (!prior.empty()) {
+      init = vice::upsample(prior, w * (stage / 2), h * (stage / 2), 2, vice::Kernel::Lanczos3);
+      initp = &init;
+    }
+    worst = std::max(worst, vice::reconstruct_noisy(lr, w, h, stage, p, stage_x, nullptr, initp));
+    if (stage == scale) {
+      x = std::move(stage_x);
+      return worst;
+    }
+    prior = std::move(stage_x);
+  }
+}
+}  // namespace
+
+int vice_upscale_noisy(const unsigned char* in, int w, int h, int ch, int scale,
+                       unsigned char* out, double eps) {
+  if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
+      (scale != 2 && scale != 3 && scale != 4 && scale != 8) || eps < 0.0)
+    return -1;
+  const int ow = w * scale;
+  std::vector<double> lr((size_t)w * h), x;
+  double worst = 0.0;
+  for (int c = 0; c < ch; c++) {
+    for (int i = 0; i < w * h; i++) lr[(size_t)i] = in[(size_t)i * ch + c];
+    worst = std::max(worst, noisy_channel(lr, w, h, scale, x, eps));
+    const int oh = h * scale;
+    for (int y = 0; y < oh; y++)
+      for (int x2 = 0; x2 < ow; x2++) {
+        const double v = x[(size_t)y * ow + x2];
+        const int q = (int)std::floor(v + 0.5);
+        out[(size_t)(y * ow + x2) * ch + c] =
+            (unsigned char)(q < 0 ? 0 : q > 255 ? 255 : q);
+      }
+  }
+  g_last_residual = worst;
+  return 0;
+}
+
+int vice_upscale_noisy_u16(const unsigned short* in, int w, int h, int ch, int scale,
+                           unsigned short* out, double eps) {
+  if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
+      (scale != 2 && scale != 3 && scale != 4 && scale != 8) || eps < 0.0)
+    return -1;
+  const int ow = w * scale;
+  std::vector<double> lr((size_t)w * h), x;
+  double worst = 0.0;
+  for (int c = 0; c < ch; c++) {
+    for (int i = 0; i < w * h; i++) lr[(size_t)i] = in[(size_t)i * ch + c] / 257.0;
+    worst = std::max(worst, noisy_channel(lr, w, h, scale, x, eps / 257.0));
+    const int oh = h * scale;
+    for (int y = 0; y < oh; y++)
+      for (int x2 = 0; x2 < ow; x2++) {
+        const double v = x[(size_t)y * ow + x2] * 257.0;
+        const int q = (int)std::floor(v + 0.5);
+        out[(size_t)(y * ow + x2) * ch + c] =
+            (unsigned short)(q < 0 ? 0 : q > 65535 ? 65535 : q);
+      }
   }
   g_last_residual = worst;
   return 0;
