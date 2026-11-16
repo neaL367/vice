@@ -15,7 +15,7 @@ extern "C" {
  * thread at a time (workers use separate threads, never shared calls).
  */
 
-#define VICE_ABI_VERSION 9u  /* v9: adds signal-dependent (shot) noise tolerance */
+#define VICE_ABI_VERSION 10u /* v10: adds tiled (ranged) noise tolerance */
 #define VICE_ITERS 4
 
 unsigned vice_abi_version(void);
@@ -102,6 +102,13 @@ int vice_upscale_noisy_u16(const uint16_t* in, int w, int h, int ch, int scale,
  * Same waiver as vice_upscale_noisy: no exact block sums. */
 int vice_upscale_noisy_shot(const uint8_t* in, int w, int h, int ch, int scale,
                             uint8_t* out, double a, double b, double k);
+
+/* ABI v10: tiled noise tolerance. Same waiver as vice_upscale_noisy, with the
+ * ranged contract: clamp_lo_hi is the GLOBAL per-channel range (2 x ch doubles,
+ * byte units) so tiles reconstruct exactly as they would whole-image. Scales
+ * 2, 3, 4. */
+int vice_upscale_ranged_noisy(const uint8_t* in, int w, int h, int ch, int scale,
+                              uint8_t* out, double eps, const double* clamp_lo_hi);
 
 /* RMS forward residual ‖DHx−y‖ of the last vice_upscale* call, in levels
  * (shared by the 8-bit and 16-bit paths). */

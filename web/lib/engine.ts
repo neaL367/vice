@@ -77,7 +77,7 @@ async function load(): Promise<ViceCore> {
   };
   const c = await mod.default();
   const abi: number = c._vice_abi_version();
-  if (abi !== 9) throw new Error(`WASM ABI mismatch: got ${abi}, want 9`);
+  if (abi !== 10) throw new Error(`WASM ABI mismatch: got ${abi}, want 10`);
   core = c;
   return c;
 }
@@ -94,6 +94,8 @@ export async function upscaleTile(
   vy1: number,
   px0: number,
   py0: number,
+  /** When set, the tile runs the noise-tolerant ranged entry instead. */
+  eps?: number,
 ): Promise<{ data: Uint8ClampedArray<ArrayBuffer>; validW: number; validH: number; residual: number }> {
   const c = await load();
   const pin = c._malloc(pixels.length);
@@ -112,8 +114,11 @@ export async function upscaleTile(
   for (let i = 0; i < 8; i++) view.setFloat64(i * 8, ranges[i], true);
 
   try {
-    const rc: number = c._vice_upscale_ranged(pin, pw, ph, 4, scale, pout, prange);
-    if (rc !== 0) throw new Error(`vice_upscale_ranged failed: ${rc}`);
+    const rc: number =
+      eps === undefined
+        ? c._vice_upscale_ranged(pin, pw, ph, 4, scale, pout, prange)
+        : c._vice_upscale_ranged_noisy(pin, pw, ph, 4, scale, pout, eps, prange);
+    if (rc !== 0) throw new Error(`tile reconstruction failed: ${rc}`);
     const residual: number = c._vice_last_residual();
 
     const validW = (vx1 - vx0) * scale;

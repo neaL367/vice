@@ -33,3 +33,28 @@ test("high-ISO photo offers noise tolerance but never auto-arms it", async ({ pa
 
   expect(errors).toEqual([]);
 });
+// A noisy photo is normally larger than one tile, so the noise path has to tile.
+// This is the only end-to-end proof that it does: 700px wide forces the tiled
+// branch (TILE=512) and the result must still come back badged.
+test("noise tolerance tiles on an image larger than one tile", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+
+  const copy = path.join(os.tmpdir(), "vice-iso3200-large.jpg");
+  fs.copyFileSync(path.resolve(__dirname, "fixtures/iso3200-large.jpg"), copy);
+
+  await page.goto("/");
+  await page.locator('input[type="file"]').first().setInputFiles(copy);
+  await page.getByRole("button", { name: /Noise · ISO 3200/ }).click();
+  await page.getByRole("button", { name: "Upscale" }).click();
+
+  await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByText(/sums waived/)).toBeVisible();
+  // 700x500 at the default 2x.
+  const dims = await page.evaluate(() => {
+    const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement;
+    return { w: c.width, h: c.height };
+  });
+  expect(dims).toEqual({ w: 1400, h: 1000 });
+  expect(errors).toEqual([]);
+});

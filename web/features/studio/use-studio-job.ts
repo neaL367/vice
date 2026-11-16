@@ -237,7 +237,7 @@ export function useStudioJob() {
           ms: performance.now() - t0,
         };
       } else
-      if (scale !== 8 && !frames && !precise && !noisyEps && needsTiling(input.w, input.h, scale)) {
+      if (scale !== 8 && !frames && !precise && needsTiling(input.w, input.h, scale)) {
         // Parallel multi-worker tiled execution across CPU cores
         const t0 = performance.now();
         const w = input.w;
@@ -398,6 +398,7 @@ export function useStudioJob() {
                   vy1: t.vy1,
                   px0: t.px0,
                   py0: t.py0,
+                  eps: noisyEps > 0 ? noisyEps : undefined,
                 },
                 { transfer: [t.pixels.buffer] },
               );

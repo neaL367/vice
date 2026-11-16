@@ -68,6 +68,17 @@ export interface ViceCore {
     b: number,
     k: number,
   ) => number;
+  // ABI v10: tiled noise tolerance (global clamp range, byte units).
+  readonly _vice_upscale_ranged_noisy: (
+    inPtr: number,
+    w: number,
+    h: number,
+    ch: number,
+    scale: number,
+    outPtr: number,
+    eps: number,
+    clampLoHiPtr: number,
+  ) => number;
   readonly _vice_upscale_progressive: (
     inPtr: number,
     w: number,

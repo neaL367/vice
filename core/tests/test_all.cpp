@@ -29,7 +29,7 @@ static double psnr(const std::vector<double>& a, const std::vector<double>& b) {
 }
 
 int main() {
-  CHECK(vice_abi_version() == 9u);
+  CHECK(vice_abi_version() == 10u);
 
   // Constants preserved by every kernel.
   for (auto k : {vice::Kernel::Nearest, vice::Kernel::Bilinear, vice::Kernel::Bicubic,
@@ -959,10 +959,60 @@ int main() {
     CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(), 0.4, 9.0, 0.0) == -1);
   }
 
+  // ABI v10: tiled noise tolerance must stitch exactly against a whole-image
+  // run, so a large noisy photo reconstructs tile-by-tile without seams.
+  {
+    const int w = 40, h = 24, CH = 3, s = 2, ow = w * s, oh = h * s;
+    std::vector<unsigned char> in((size_t)w * h * CH);
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++)
+        for (int c = 0; c < CH; c++)
+          in[((size_t)y * w + x) * CH + c] =
+              (unsigned char)((x * 7 + y * 13 + c * 29) % 256);
+    const double eps = 4.0;
+    std::vector<unsigned char> whole((size_t)ow * oh * CH);
+    CHECK(vice_upscale_noisy(in.data(), w, h, CH, s, whole.data(), eps) == 0);
+
+    double range[6];
+    for (int c = 0; c < CH; c++) {
+      unsigned char lo = 255, hi = 0;
+      for (int i = 0; i < w * h; i++) {
+        const unsigned char v = in[(size_t)i * CH + c];
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+      }
+      range[c * 2] = lo;
+      range[c * 2 + 1] = hi;
+    }
+
+    const int x0 = 16, x1 = 32, halo = 8;
+    const int px0 = std::max(0, x0 - halo), px1 = std::min(w, x1 + halo);
+    const int tw = px1 - px0, tow = tw * s;
+    std::vector<unsigned char> tile((size_t)tw * h * CH);
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < tw; x++)
+        for (int c = 0; c < CH; c++)
+          tile[((size_t)y * tw + x) * CH + c] = in[((size_t)y * w + (px0 + x)) * CH + c];
+    std::vector<unsigned char> tileOut((size_t)tow * oh * CH);
+    CHECK(vice_upscale_ranged_noisy(tile.data(), tw, h, CH, s, tileOut.data(), eps, range) == 0);
+
+    long mism = 0;
+    for (int y = 0; y < oh; y++)
+      for (int x = x0 * s; x < x1 * s; x++)
+        for (int c = 0; c < CH; c++)
+          if (tileOut[((size_t)y * tow + (x - px0 * s)) * CH + c] !=
+              whole[((size_t)y * ow + x) * CH + c])
+            mism++;
+    std::printf("info: tiled noisy vs whole-image mismatches=%ld\n", mism);
+    CHECK(mism == 0);
+    CHECK(vice_upscale_ranged_noisy(tile.data(), tw, h, CH, 5, tileOut.data(), eps, range) == -1);
+    CHECK(vice_upscale_ranged_noisy(tile.data(), tw, h, CH, s, tileOut.data(), -1.0, range) == -1);
+  }
+
   // H11 (dither): ordered Bayer 8×8 at quantization output.
   {
     // ABI bump check: must be 5 (already checked at top; keep here as H11 anchor).
-    CHECK(vice_abi_version() == 9u);
+    CHECK(vice_abi_version() == 10u);
 
     // mode=0 bit-identical to vice_upscale on flat 8×8 RGB image (all pixels=128).
     {

@@ -22,8 +22,8 @@ const BASELINES = path.join(HERE, "noise-baselines.json");
 const UPDATE = process.argv.includes("--update");
 
 const core = await (await import(pathToFileURL(WASM).href)).default();
-if (core._vice_abi_version() !== 9) {
-  console.error("ABI mismatch: got " + core._vice_abi_version() + ", want 9");
+if (core._vice_abi_version() !== 10) {
+  console.error("ABI mismatch: got " + core._vice_abi_version() + ", want 10");
   process.exit(1);
 }
 

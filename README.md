@@ -68,7 +68,10 @@ box projection) → integer-exact block quantization.
   tuned constant, i.e. robustness across ISO rather than a higher ceiling.
   The studio never arms the mode by itself — with the constant still
   uncalibrated, an automatic switch could cost fidelity on a clean frame — and
-  the dock states the ε it would apply before you turn it on. Results carry a "sums waived" badge because this
+  the dock states the ε it would apply before you turn it on. Large frames tile
+  (`vice_upscale_ranged_noisy`, ABI v10): tiles carry the global clamp range and
+  stitch bit-exactly against a whole-image run, so noise tolerance is not limited
+  to small images. Results carry a "sums waived" badge because this
   path deliberately does not downscale back to its input.
 - **Burst fusion.** Multi-frame sub-pixel registration with confidence gating,
   reconstructing a high-resolution frame from up to 8 low-light/burst captures.

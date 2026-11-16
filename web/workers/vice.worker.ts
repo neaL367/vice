@@ -82,6 +82,8 @@ export type TileMsg = {
   vy1: number;
   px0: number;
   py0: number;
+  /** Set for the noise-tolerant path; undefined uses the exact-sum entry. */
+  eps?: number;
 };
 
 self.onmessage = async (
@@ -163,6 +165,7 @@ self.onmessage = async (
         msg.vy1,
         msg.px0,
         msg.py0,
+        msg.eps,
       );
       self.postMessage(
         {
