@@ -74,17 +74,70 @@ git add tools/eval/baselines.json
 git commit -m "chore: update golden baselines for <reason>"
 ```
 
+## Photo fidelity bench
+
+`run-golden.mjs` only proves the exact-sum constraint (every case is
+`Infinity`), so it cannot see a change in how the image actually looks.
+`bench-photos.mjs` is the fidelity gate: it upscales a real photo corpus and
+scores the result against full-resolution truth.
+
+```sh
+# Gate: fails if any case drops >0.05 dB PSNR or rings >0.15 levels/px more
+node tools/eval/bench-photos.mjs
+
+# Show per-image rows
+node tools/eval/bench-photos.mjs --verbose
+
+# Re-baseline after an intentional algorithm change
+node tools/eval/bench-photos.mjs --update
+
+# Other scales (default 2,4; 8 needs ~1 GB and a while)
+node tools/eval/bench-photos.mjs --scales 2,3,4,8
+```
+
+**Method.** LR = s×s box mean of the truth — the operator the engine assumes.
+PSNR is measured on luma Y against the truth (fidelity, not consistency).
+*Edge* PSNR uses the top-decile gradient mask, fixed by the truth so runs stay
+comparable. *Ringing* is the mean overshoot beyond the truth's own 3×3 range in
+levels/pixel. Every case also re-checks the exact-sum contract and the forward
+residual, so a broken guarantee fails here too.
+
+**Corpus.** 24 Kodak PNGs (~15 MB), gitignored under `tools/eval/data/photos/`:
+
+```sh
+# bash
+mkdir -p tools/eval/data/photos
+for i in $(seq -w 1 24); do
+  curl -fsSL -o tools/eval/data/photos/kodim$i.png https://r0k.us/graphics/kodak/kodak/kodim$i.png
+done
+```
+
+```powershell
+# PowerShell
+$d = "tools/eval/data/photos"; New-Item -ItemType Directory $d -Force | Out-Null
+1..24 | % { Invoke-WebRequest ("https://r0k.us/graphics/kodak/kodak/kodim{0:d2}.png" -f $_) -OutFile (Join-Path $d ("kodim{0:d2}.png" -f $_)) }
+```
+
+Reference numbers on the shipped build: mean PSNR **27.377 dB**, edge
+**21.301 dB**, ringing **0.160 levels/px** over 48 cases (24 images × 2×,4×,
+~12 s).
+
 ## File Layout
 
 ```
 tools/eval/
-├── run-golden.mjs   # Runner script
-├── baselines.json   # Stored PSNR baselines
-└── README.md        # This file
+├── run-golden.mjs        # Constraint regression runner (Infinity cases)
+├── baselines.json        # Stored constraint baselines
+├── bench-photos.mjs      # Fidelity bench (PSNR / edge / ringing) on real photos
+├── photo-baselines.json  # Per-case fidelity baselines
+├── data/photos/          # Kodak corpus (gitignored)
+└── README.md             # This file
 ```
 
 ## Dependencies
 
-- Node.js ≥ 18 (ES modules, `fs`, `path`, `url` — all built-in)
+- Node.js ≥ 18 (ES modules; `fs`, `path`, `url`, `zlib` — all built-in;
+  `bench-photos.mjs` decodes PNG itself, no image library)
 - `web/public/wasm/core.js` + `core.wasm` (Vice WASM binary)
+- The Kodak corpus for `bench-photos.mjs` (see above; `run-golden.mjs` needs none)
 - No third-party npm packages

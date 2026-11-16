@@ -7,13 +7,24 @@ namespace vice {
 // Structured regularization port (research/ref/regularization.ts).
 // R_freq = alias-weighted Laplacian energy, R_edge = edge-weighted local
 // overshoot. Explicit projected-gradient step inside the IBP loop.
-// Product default: R_edge-only (ETA1=0, ETA2=0.05) — measured safe
-// everywhere in research; R_freq is content-dependent, reference-only.
+// Product default: R_edge-only (ETA1=0, ETA2=0.50) — measured on the Kodak
+// corpus, see the retune note below; R_freq is content-dependent, reference-only.
 
-// Stability-bounded fixed steps (not tuned): worst-case single-pass move
-// stays to a few levels; smooth content moves <0.5 levels (tested).
+// Stability-bounded fixed steps: worst-case single-pass move stays to a few
+// levels; smooth content moves <0.5 levels (tested).
+//
+// ETA2 RETUNED 2026-11 (was 0.05) on the 24-image Kodak corpus via
+// tools/eval/bench-photos.mjs, LR = box downsample of the truth:
+//   eta2  0.05  0.20  0.35  0.50  0.75  1.00  2.00  3.00
+//   2x   +0.00 +0.08 +0.13 +0.15 +0.16 +0.16 +0.15 -0.19  (dB vs 0.05)
+//   4x   +0.00 +0.08 +0.12 +0.13 +0.15 +0.16 +0.15 -0.18
+// No image regressed beyond -0.05 dB at any value up to 2.0 (24/24 held);
+// ringing (mean overshoot beyond the truth's 3x3 range) fell 3.4x at 2x and
+// 1.3x at 4x. 0.5 is the conservative middle of the plateau: the response is
+// flat from 0.5 to 2.0 and collapses by 3.0, so the shipped value keeps a 6x
+// margin from the cliff. ETA1 (R_freq) stays 0 — H5 killed it.
 inline constexpr double REG_ETA1_DEFAULT = 0.0;
-inline constexpr double REG_ETA2_DEFAULT = 0.05;
+inline constexpr double REG_ETA2_DEFAULT = 0.50;
 
 // Killed hypothesis H5 (gated R_freq revival, 2026-10-12, verdict: KILLED).
 // Proposal: re-admit R_freq only where alias evidence is strong and edge

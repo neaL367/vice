@@ -10,6 +10,16 @@
 namespace {
 double g_last_residual = -1.0;
 
+// Product deblock policy (H10): OFF by default.
+// Measured 2026-11 on the 24-image Kodak corpus (tools/eval/bench-photos.mjs):
+// with the correction disabled, mean PSNR rises +0.01 dB at 2x and +0.02 dB at
+// 4x on clean inputs — and +0.01 dB on JPEG-blocky LR inputs (ffmpeg q:v 8),
+// the case it exists for. The +-0.25-level cap is too small to pull a real
+// block boundary back, while the ratio gate fires on natural 8-grid content,
+// so every pass it takes is currently a small loss. The machinery stays wired
+// for experiments: eta3 > 0 re-enables it unchanged.
+constexpr double kDeblockEta3 = 0.0;
+
 double clamp_byte(double v) { return v < 0.0 ? 0.0 : v > 255.0 ? 255.0 : v; }
 
 // Ranged-entry contract guard: both endpoints finite and ordered. NaN/inf or
@@ -110,7 +120,7 @@ double upscale_channel(const std::vector<double>& lr, int w, int h, int scale,
   std::vector<double> blk(static_cast<size_t>(scale) * scale);
   std::vector<unsigned char> qblk(static_cast<size_t>(scale) * scale);
   std::vector<double> x;
-  const vice::DeblockParams deblock{0.1, 0.5};
+  const vice::DeblockParams deblock{kDeblockEta3, 0.5};
   if (scale == 4) {
     auto p = vice::reconstruct_progressive(lr, w, h, 4, VICE_ITERS, clamp_lo_hi, &deblock);
     for (const auto& st : p.stages) worst = std::max(worst, st.residual_vs_y);
@@ -211,7 +221,7 @@ int vice_upscale_progressive(const unsigned char* in, int w, int h, int ch, int 
       continue;
     }
 
-    const vice::DeblockParams deblock{0.1, 0.5};
+    const vice::DeblockParams deblock{kDeblockEta3, 0.5};
     auto p = vice::reconstruct_progressive(lr, w, h, scale, VICE_ITERS, nullptr, &deblock);
     for (const auto& st : p.stages) worst = std::max(worst, st.residual_vs_y);
     for (int by = 0; by < h; by++)
@@ -250,7 +260,7 @@ int vice_upscale_dithered(const unsigned char* in, int w, int h, int ch, int sca
   std::vector<double> lr(static_cast<size_t>(w) * h);
   std::vector<double> blk(static_cast<size_t>(scale) * scale);
   std::vector<unsigned char> qblk(static_cast<size_t>(scale) * scale);
-  const vice::DeblockParams deblock{0.1, 0.5};
+  const vice::DeblockParams deblock{kDeblockEta3, 0.5};
   for (int c = 0; c < ch; c++) {
     for (int i = 0; i < w * h; i++) lr[(size_t)i] = in[(size_t)i * ch + c];
     // Constant-channel fast path: all pixels identical, no dither needed.
@@ -368,7 +378,7 @@ double linear_upscale(const unsigned char* in, int w, int h, int ch, int scale,
       LR[(size_t)c][(size_t)i] = srgb_to_linear(in[(size_t)i * ch + c] / 255.0) * 255.0;
   std::vector<std::vector<double>> HR((size_t)planes);
   double worst = 0.0;
-  const vice::DeblockParams deblock{0.1, 0.5};
+  const vice::DeblockParams deblock{kDeblockEta3, 0.5};
   for (int c = 0; c < ch; c++) {
     if (scale == 4) {
       auto p = vice::reconstruct_progressive(LR[(size_t)c], w, h, 4, iters, nullptr, &deblock);

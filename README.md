@@ -30,9 +30,19 @@ box projection) → integer-exact block quantization.
 
 - Scales 2×/3× run single-stage; **4× stages 2→4** (+0.07 dB, no reversals);
   **8× chains 2→4→8**, each stage projecting against the original input.
-- **JPEG/block awareness (H10).** Automatic artifact detection scans horizontal
-  and vertical grid phases across [0..7]; gated adaptive boundary coupling
-  suppresses blocking artifacts while preserving 100% bit-identity on clean inputs.
+- **Overshoot regularization (retuned 2026-11).** The R_edge penalty suppresses
+  ringing by pulling pixels back inside the LR-derived envelope before each
+  projection. Raising `REG_ETA2_DEFAULT` 0.05 → 0.50 lifted mean PSNR **+0.15 dB
+  at 2× / +0.13 dB at 4×** across the 24-image Kodak corpus with **zero**
+  regressions (24/24 held at every value up to 2.0, response flat 0.5–2.0) and
+  cut ringing 3.4× at 2×. Reproduce: `node tools/eval/bench-photos.mjs`.
+- **JPEG/block awareness (H10), default off.** Detection and the gated boundary
+  coupling are implemented and unit-gated, but measurement retired it from the
+  product path: with the correction disabled PSNR rose +0.01 dB at 2× / +0.02 dB
+  at 4× on clean inputs *and* +0.01 dB on JPEG-blocky LR inputs (ffmpeg q:v 8) —
+  the case it exists for. The ±0.25-level cap is too small to pull a real block
+  boundary back while the ratio gate fires on natural 8-grid content. `kDeblockEta3`
+  in `api.cpp` re-enables it for experiments.
 - **Burst fusion.** Multi-frame sub-pixel registration with confidence gating,
   reconstructing a high-resolution frame from up to 8 low-light/burst captures.
 - **High-throughput 4K pipeline.** Zero-allocation IBP inner loop with precomputed
@@ -44,7 +54,11 @@ box projection) → integer-exact block quantization.
   cores with real-time per-tile progress. Tiled output is bit-exact versus whole-image.
 - Measured quality: +0.52 dB over the best fixed kernel on Set5 2×, ringing
   down 3–6× on photos, loop ahead of fixed kernels on every Kodak image at
-  4× and 8×.
+  4× and 8×. The reproducible half of that record lives in `tools/eval`:
+  `bench-photos.mjs` gates mean PSNR, edge-band PSNR and ringing on the 24-image
+  Kodak corpus (currently 27.377 dB / 21.301 dB / 0.160 levels-per-pixel over
+  48 cases), and fails the build if any case drops >0.05 dB or rings >0.15
+  more than its baseline.
 
 ## The studio
 

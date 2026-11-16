@@ -7,6 +7,9 @@
     "test": "bun test research/ref",
     "bench": "bun research/ref/bench.ts",
     "photos": "bun research/ref/photos.ts",
-    "sets": "bun research/ref/sets.ts"
+    "sets": "bun research/ref/sets.ts",
+    "golden": "node tools/eval/run-golden.mjs",
+    "bench:photos": "node tools/eval/bench-photos.mjs",
+    "bench:photos:update": "node tools/eval/bench-photos.mjs --update --verbose"
   }
 }

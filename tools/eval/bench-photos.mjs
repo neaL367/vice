@@ -1,0 +1,270 @@
+#!/usr/bin/env node
+// Vice photo-fidelity bench: PSNR / edge-PSNR / ringing against the 24-image
+// Kodak corpus, run through the shipped WASM build.
+//
+// Why this exists: run-golden.mjs measures only the exact-sum constraint, so
+// every case is Infinity and no fidelity change can ever fail it. This harness
+// is the regression gate for what the reconstruction actually looks like.
+//
+//   node tools/eval/bench-photos.mjs            # gate against photo-baselines.json
+//   node tools/eval/bench-photos.mjs --update   # rewrite baselines
+//   node tools/eval/bench-photos.mjs --verbose  # per-image rows
+//   node tools/eval/bench-photos.mjs --scales 2,3,4,8
+//
+// Corpus (gitignored, ~15 MB): tools/eval/data/photos/kodimNN.png
+//   PowerShell:
+//     $d="tools/eval/data/photos"; New-Item -ItemType Directory $d -Force | Out-Null
+//     1..24 | % { Invoke-WebRequest ("https://r0k.us/graphics/kodak/kodak/kodim{0:d2}.png" -f $_) -OutFile (Join-Path $d ("kodim{0:d2}.png" -f $_)) }
+//   bash:
+//     mkdir -p tools/eval/data/photos && for i in $(seq -w 1 24); do curl -fsSL -o tools/eval/data/photos/kodim$i.png https://r0k.us/graphics/kodak/kodak/kodim$i.png; done
+//
+// Method: LR = s x s box mean of the truth (the operator the engine assumes).
+// PSNR is measured on luma Y against the full-resolution truth, so it scores
+// fidelity, not consistency. Ringing is the mean overshoot beyond the truth's
+// own 3x3 range (levels/pixel).
+
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "../..");
+const WASM = path.join(ROOT, "web/public/wasm/core.js");
+const CORPUS = path.join(HERE, "data/photos");
+const BASELINES = path.join(HERE, "photo-baselines.json");
+const TOLERANCE_DB = 0.05;
+const MAX_RINGING_GROWTH = 0.15;
+
+const argv = process.argv.slice(2);
+const UPDATE = argv.includes("--update");
+const VERBOSE = argv.includes("--verbose");
+const scalesArg = argv.indexOf("--scales");
+const SCALES = scalesArg >= 0 ? argv[scalesArg + 1].split(",").map(Number) : [2, 4];
+
+function readPNG(file) {
+  const buf = fs.readFileSync(file);
+  let off = 8, w = 0, h = 0, depth = 0, colorType = 0;
+  const idat = [];
+  while (off < buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString("ascii", off + 4, off + 8);
+    const data = buf.subarray(off + 8, off + 8 + len);
+    if (type === "IHDR") {
+      w = data.readUInt32BE(0); h = data.readUInt32BE(4);
+      depth = data[8]; colorType = data[9];
+      if (data[12] !== 0) throw new Error(file + ": interlaced PNG unsupported");
+    } else if (type === "IDAT") idat.push(data);
+    else if (type === "IEND") break;
+    off += 12 + len;
+  }
+  if (depth !== 8) throw new Error(file + ": only 8-bit PNG supported");
+  const ch = colorType === 2 ? 3 : colorType === 6 ? 4 : colorType === 0 ? 1 : -1;
+  if (ch < 0) throw new Error(file + ": unsupported color type " + colorType);
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = w * ch;
+  const out = new Uint8Array(w * h * ch);
+  let prev = new Uint8Array(stride);
+  let p = 0;
+  for (let y = 0; y < h; y++) {
+    const ft = raw[p++];
+    const cur = new Uint8Array(raw.subarray(p, p + stride));
+    p += stride;
+    for (let i = 0; i < stride; i++) {
+      const a = i >= ch ? cur[i - ch] : 0, b = prev[i], c = i >= ch ? prev[i - ch] : 0;
+      switch (ft) {
+        case 0: break;
+        case 1: cur[i] = (cur[i] + a) & 255; break;
+        case 2: cur[i] = (cur[i] + b) & 255; break;
+        case 3: cur[i] = (cur[i] + ((a + b) >> 1)) & 255; break;
+        case 4: {
+          const pp = a + b - c;
+          const pa = Math.abs(pp - a), pb = Math.abs(pp - b), pc = Math.abs(pp - c);
+          cur[i] = (cur[i] + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+          break;
+        }
+        default: throw new Error(file + ": bad filter " + ft);
+      }
+    }
+    out.set(cur, y * stride);
+    prev = cur;
+  }
+  return { w, h, ch, data: out };
+}
+
+const toY = (d, ch) => {
+  const n = d.length / ch, y = new Float64Array(n);
+  if (ch === 1) { for (let i = 0; i < n; i++) y[i] = d[i]; return y; }
+  for (let i = 0; i < n; i++) y[i] = 0.299 * d[i * ch] + 0.587 * d[i * ch + 1] + 0.114 * d[i * ch + 2];
+  return y;
+};
+
+function psnr(a, b) {
+  let se = 0;
+  for (let i = 0; i < a.length; i++) { const d = a[i] - b[i]; se += d * d; }
+  return se === 0 ? Infinity : 10 * Math.log10(65025 / (se / a.length));
+}
+
+// Top-decile gradient mask, fixed by the truth so runs are comparable.
+function edgeBand(truth, w, h) {
+  const g = new Float64Array(w * h);
+  for (let y = 1; y < h - 1; y++)
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      g[i] = Math.abs(truth[i + 1] - truth[i - 1]) + Math.abs(truth[i + w] - truth[i - w]);
+    }
+  const cut = Array.from(g).sort((a, b) => b - a)[Math.floor(g.length * 0.1)];
+  return (out) => {
+    let se = 0, n = 0;
+    for (let i = 0; i < g.length; i++)
+      if (g[i] >= cut) { const e = out[i] - truth[i]; se += e * e; n++; }
+    return n ? 10 * Math.log10(65025 / (se / n)) : NaN;
+  };
+}
+
+function ringing(out, truth, w, h) {
+  let sum = 0;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      let lo = 1e9, hi = -1e9;
+      for (let dy = -1; dy <= 1; dy++) {
+        const yy = Math.min(h - 1, Math.max(0, y + dy));
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = Math.min(w - 1, Math.max(0, x + dx));
+          const v = truth[yy * w + xx];
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+      }
+      const v = out[y * w + x];
+      if (v > hi + 2) sum += v - hi;
+      else if (v < lo - 2) sum += lo - v;
+    }
+  return sum / (w * h);
+}
+
+function boxDown(src, w, h, s, ch) {
+  const lw = (w / s) | 0, lh = (h / s) | 0, out = new Float64Array(lw * lh * ch);
+  for (let y = 0; y < lh; y++)
+    for (let x = 0; x < lw; x++)
+      for (let c = 0; c < ch; c++) {
+        let acc = 0;
+        for (let dy = 0; dy < s; dy++)
+          for (let dx = 0; dx < s; dx++) acc += src[((y * s + dy) * w + x * s + dx) * ch + c];
+        out[(y * lw + x) * ch + c] = acc / (s * s);
+      }
+  return { d: out, w: lw, h: lh };
+}
+
+const mod = await import(pathToFileURL(WASM).href);
+const core = await mod.default();
+const ABI = core._vice_abi_version();
+if (ABI !== 5) { console.error("WASM ABI mismatch: " + ABI + " (want 5)"); process.exit(1); }
+
+function upscale(bytes, lw, lh, ch, s) {
+  const ow = lw * s, oh = lh * s;
+  const pin = core._malloc(bytes.length), pout = core._malloc(ow * oh * ch);
+  if (!pin || !pout) throw new Error("WASM OOM");
+  core.HEAPU8.set(bytes, pin);
+  const rc = s === 8 ? core._vice_upscale_progressive(pin, lw, lh, ch, s, pout)
+                     : core._vice_upscale(pin, lw, lh, ch, s, pout);
+  const residual = core._vice_last_residual();
+  if (rc !== 0) { core._free(pin); core._free(pout); throw new Error("vice_upscale rc=" + rc); }
+  const out = Uint8Array.from(core.HEAPU8.subarray(pout, pout + ow * oh * ch));
+  core._free(pin); core._free(pout);
+  return { out, residual, ow, oh };
+}
+
+if (!fs.existsSync(CORPUS) || fs.readdirSync(CORPUS).filter((f) => f.endsWith(".png")).length === 0) {
+  console.error("No corpus found at " + path.relative(ROOT, CORPUS));
+  console.error("Download it first (see the header of this file) — 24 Kodak PNGs, ~15 MB.");
+  process.exit(1);
+}
+
+const files = fs.readdirSync(CORPUS).filter((f) => f.endsWith(".png")).sort();
+const results = {};
+const t0 = Date.now();
+let checked = 0;
+
+for (const file of files) {
+  const img = readPNG(path.join(CORPUS, file));
+  const { w, h, ch } = img;
+  const truth = toY(img.data, ch);
+  const band = edgeBand(truth, w, h);
+  for (const s of SCALES) {
+    if (w % s || h % s) continue;
+    const lr = boxDown(img.data, w, h, s, ch);
+    const bytes = Uint8Array.from(lr.d, (x) => Math.max(0, Math.min(255, Math.round(x))));
+    const r = upscale(bytes, lr.w, lr.h, ch, s);
+    const y = toY(r.out, ch);
+    const key = file.replace(/\.png$/, "") + "@" + s + "x";
+    // Exact-sum contract must hold on every case, or nothing else means much.
+    let sumErr = 0;
+    for (let by = 0; by < lr.h; by++)
+      for (let bx = 0; bx < lr.w; bx++)
+        for (let c = 0; c < ch; c++) {
+          let acc = 0;
+          for (let dy = 0; dy < s; dy++)
+            for (let dx = 0; dx < s; dx++)
+              acc += r.out[((by * s + dy) * r.ow + bx * s + dx) * ch + c];
+          sumErr = Math.max(sumErr, Math.abs(acc - s * s * bytes[(by * lr.w + bx) * ch + c]));
+        }
+    results[key] = {
+      psnr: psnr(y, truth),
+      edgePsnr: band(y),
+      ringing: ringing(y, truth, w, h),
+      residual: r.residual,
+      sumError: sumErr,
+    };
+    checked++;
+    if (VERBOSE) {
+      const q = results[key];
+      console.log("  " + key.padEnd(16) + " psnr " + (q.psnr === Infinity ? "inf" : q.psnr.toFixed(2)) +
+        "  edge " + q.edgePsnr.toFixed(2) + "  ring " + q.ringing.toFixed(3) +
+        "  res " + q.residual.toExponential(1) + "  sumErr " + q.sumError);
+    }
+  }
+}
+
+const mean = (f) => {
+  const vals = Object.values(results).map(f).filter((v) => Number.isFinite(v));
+  return vals.reduce((a, b) => a + b, 0) / vals.length;
+};
+const summary = {
+  cases: checked,
+  psnr: mean((r) => r.psnr),
+  edgePsnr: mean((r) => r.edgePsnr),
+  ringing: mean((r) => r.ringing),
+};
+const secs = ((Date.now() - t0) / 1000).toFixed(1);
+console.log("\ncorpus: " + files.length + " images, " + checked + " cases, scales " + SCALES.join("/") + "x, " + secs + "s");
+console.log("mean PSNR " + summary.psnr.toFixed(3) + " dB | edge " + summary.edgePsnr.toFixed(3) +
+  " dB | ringing " + summary.ringing.toFixed(3) + " levels/px");
+
+if (UPDATE) {
+  fs.writeFileSync(BASELINES, JSON.stringify({ tolerance: TOLERANCE_DB, scales: SCALES, cases: results }, null, 2) + "\n");
+  console.log("baselines written: " + path.relative(ROOT, BASELINES));
+  process.exit(0);
+}
+
+if (!fs.existsSync(BASELINES)) {
+  console.error("no baselines yet — run with --update");
+  process.exit(1);
+}
+const base = JSON.parse(fs.readFileSync(BASELINES, "utf8"));
+let failures = 0;
+for (const [key, got] of Object.entries(results)) {
+  const want = base.cases[key];
+  if (!want) { console.log("NEW  " + key); continue; }
+  const dP = got.psnr - want.psnr;
+  const dR = got.ringing - want.ringing;
+  const fail = dP < -TOLERANCE_DB || dR > MAX_RINGING_GROWTH || got.sumError !== 0;
+  if (fail) {
+    failures++;
+    console.log("FAIL " + key + "  dPSNR " + dP.toFixed(3) +
+      "  dRing " + dR.toFixed(3) + "  sumErr " + got.sumError);
+  }
+}
+for (const key of Object.keys(base.cases)) if (!(key in results)) console.log("MISSING " + key);
+console.log(failures ? failures + " case(s) regressed" : "all " + checked + " cases within tolerance");
+process.exit(failures ? 1 : 0);
