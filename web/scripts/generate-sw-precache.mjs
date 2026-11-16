@@ -171,7 +171,15 @@ if (entries.length <= MANUAL.length) {
 }
 
 const sw = fs.readFileSync(swPath, "utf8");
-const merged = sw.replace(/^const PRECACHE = .*$/m, `const PRECACHE = ${JSON.stringify(entries)};`);
-if (merged === sw) throw new Error("PRECACHE line not found in sw.js");
+// Presence and change are separate questions: an unchanged list is the normal
+// case for a repeated build (same chunk hashes), and must not be reported as a
+// missing line. Checking the pattern first keeps the two failures distinct.
+const pattern = /^const PRECACHE = .*$/m;
+if (!pattern.test(sw)) throw new Error("PRECACHE line not found in sw.js");
+const merged = sw.replace(pattern, `const PRECACHE = ${JSON.stringify(entries)};`);
+if (merged === sw) {
+  log("precache already current; nothing to rewrite");
+  process.exit(0);
+}
 fs.writeFileSync(swPath, merged);
 log(`precache merged: ${plain.length} build chunks (total ${entries.length})`);
