@@ -96,6 +96,27 @@ function addNoise(d, sigma, seed) {
   }
   return out;
 }
+// Shot noise: real sensors have sigma proportional to sqrt(signal) plus a read
+// floor, so dark areas are clean and highlights are noisy. Uniform gaussian
+// noise (above) is the easy case; this is the one real files present.
+function addShotNoise(d, a, readSigma, seed) {
+  let st = seed >>> 0;
+  const rnd = () => { st = (st * 1664525 + 1013904223) >>> 0; return st / 4294967296; };
+  const out = new Uint8Array(d.length);
+  for (let i = 0; i < d.length; i += 2) {
+    const u1 = Math.max(1e-12, rnd()), u2 = rnd();
+    const r = Math.sqrt(-2 * Math.log(u1)), th = 2 * Math.PI * u2;
+    const n1 = r * Math.cos(th), n2 = r * Math.sin(th);
+    const s1 = Math.sqrt(a * d[i] + readSigma * readSigma);
+    out[i] = Math.max(0, Math.min(255, Math.round(d[i] + s1 * n1)));
+    if (i + 1 < d.length) {
+      const s2 = Math.sqrt(a * d[i + 1] + readSigma * readSigma);
+      out[i + 1] = Math.max(0, Math.min(255, Math.round(d[i + 1] + s2 * n2)));
+    }
+  }
+  return out;
+}
+
 function boxDown(src, w, h, s, ch) {
   const lw = (w / s) | 0, lh = (h / s) | 0, out = new Float64Array(lw * lh * ch);
   for (let y = 0; y < lh; y++)
@@ -137,7 +158,16 @@ for (const file of files) {
     const noisyLr = addNoise(base, 8, 7);
     const noisyExact = psnr(toY(upscale(noisyLr, lw, lh, 3, s), 3), truth);
     const noisyMode = psnr(toY(upscale(noisyLr, lw, lh, 3, s, 4), 3), truth);
-    rows.push({ file, cleanExact, cleanMode0, cleanMode4, noisyExact, noisyMode });
+    // Same sensor curve, two eps choices: shot noise peaks in the highlights so
+    // a single eps cannot match everywhere.
+    // Moderate shot noise (sigma ~3 dark to ~10 highlight): the regime a real
+    // high-ISO frame lives in. Mild noise (~2.5) gains nothing, which the
+    // sweep in tools/eval/README records.
+    const shotLr = addShotNoise(base, 0.4, 3, 11);
+    const shotExact = psnr(toY(upscale(shotLr, lw, lh, 3, s), 3), truth);
+    const shotEps2 = psnr(toY(upscale(shotLr, lw, lh, 3, s, 2), 3), truth);
+    const shotEps4 = psnr(toY(upscale(shotLr, lw, lh, 3, s, 4), 3), truth);
+    rows.push({ file, cleanExact, cleanMode0, cleanMode4, noisyExact, noisyMode, shotExact, shotEps2, shotEps4 });
   }
 }
 
@@ -150,6 +180,9 @@ const summary = {
   cleanExact: mean((r) => r.cleanExact),
   noisyExact: mean((r) => r.noisyExact),
   noisyMode: mean((r) => r.noisyMode),
+  shotExact: mean((r) => r.shotExact),
+  shotEps2: mean((r) => r.shotEps2),
+  shotEps4: mean((r) => r.shotEps4),
 };
 
 console.log("noise gate, " + rows.length + " images at 2x, synthetic sigma 8 on the LR");
@@ -158,6 +191,9 @@ console.log("  clean input, eps=0: " + summary.cleanExact.toFixed(2) + " dB -> "
 console.log("  clean input, eps=4 (user over-declares): cost " + summary.cleanCost4.toFixed(3) + " dB");
 console.log("  noisy input: exact " + summary.noisyExact.toFixed(2) + " dB -> noisy path " +
   summary.noisyMode.toFixed(2) + " dB (gain " + summary.noisyGain.toFixed(3) + " dB)");
+console.log("  shot noise (sigma~3 dark .. 10 highlight): exact " + summary.shotExact.toFixed(2) +
+  " dB -> eps 2 " + summary.shotEps2.toFixed(2) + " (" + (summary.shotEps2 - summary.shotExact).toFixed(3) +
+  ") / eps 4 " + summary.shotEps4.toFixed(2) + " (" + (summary.shotEps4 - summary.shotExact).toFixed(3) + ")");
 
 if (UPDATE) {
   fs.writeFileSync(BASELINES, JSON.stringify(summary, null, 2) + "\n");
@@ -190,6 +226,10 @@ const checks = [
   ["ISO -> eps is monotone and bounded", mappingOk],
   ["enabling the mode on clean input (eps=0) costs < 0.10 dB", summary.cleanCost0 > -0.10],
   ["noisy input gains > 0.10 dB", summary.noisyGain > 0.10],
+  [
+    "shot noise gains (best of eps 2/4)",
+    Math.max(summary.shotEps2, summary.shotEps4) - summary.shotExact > 0.15,
+  ],
 ];
 let failed = false;
 for (const [name, ok] of checks) {

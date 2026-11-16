@@ -59,8 +59,10 @@ box projection) → integer-exact block quantization.
   `vice_upscale_noisy` relaxes the data term to |DHx−y| ≤ ε instead, and the
   studio arms it from **EXIF ISO** (never from pixel statistics — a clean texture
   reads as noisy as a real ISO 3200 frame). Measured on the Kodak corpus at 2×:
-  **+0.29 dB** at σ 8 with ε≈σ/2, −0.03 dB when enabled with ε=0, and −0.19 dB if
-  the level is over-declared. Results carry a "sums waived" badge because this
+  **+0.29 dB** at σ 8 uniform noise and **+0.22/+0.48 dB** under realistic
+  shot noise (σ 3→10 and σ 4.5→15), −0.03 dB when enabled with ε=0, and
+  −0.19 dB if the level is over-declared. Mild noise (σ≈2.5) gains nothing,
+  which is why the mode only arms from ISO 800. Results carry a "sums waived" badge because this
   path deliberately does not downscale back to its input.
 - **Burst fusion.** Multi-frame sub-pixel registration with confidence gating,
   reconstructing a high-resolution frame from up to 8 low-light/burst captures.

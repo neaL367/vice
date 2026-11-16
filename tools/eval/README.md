@@ -167,6 +167,26 @@ Holds the three claims of the opt-in noise path: enabling it with ε=0 costs
 deliberate downside — over-declaring ε on a clean image costs 0.19 dB — because
 that is the risk the UI has to communicate.
 
+## Noise gate: two noise models
+
+`check-noise.mjs` scores the opt-in noise path under **uniform gaussian** noise
+(the easy case) and under **shot noise** (sigma grows with signal, plus a read
+floor), which is what real sensors produce. The distinction matters: uniform
+noise flatters the mode, and an early version of this gate passed on it alone
+while the shot-noise gain was +0.04 dB.
+
+Measured sweep at 2× over 10 corpus images, gain vs the exact-sum path:
+
+| shot sigma (dark → highlight) | best eps | gain |
+|---|---|---|
+| 2.4 → 5.1 | 2 | +0.05 dB |
+| 3 → 10 | 4 | +0.25 dB |
+| 4.5 → 15 | 8 | +0.48 dB |
+
+So the mode pays only where it is needed — genuinely noisy frames — and the best
+eps tracks the noise level rather than sitting at a fixed value. That is the
+argument for taking it from EXIF ISO instead of a constant.
+
 ## ISO calibration (noise path)
 
 ```sh
