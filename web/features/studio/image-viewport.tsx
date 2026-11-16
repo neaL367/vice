@@ -146,7 +146,7 @@ export function ComparisonViewport({
       className={`absolute overflow-hidden ${alpha ? "vx-checker" : ""}`}
       style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
     >
-      <canvas ref={inRef} className="absolute inset-0 h-full w-full" />
+      <canvas ref={inRef} data-role="input" className="absolute inset-0 h-full w-full" />
       {result && (
         <div
           className="absolute inset-0 overflow-hidden"
@@ -155,12 +155,13 @@ export function ComparisonViewport({
             display: mode === "split" ? "block" : "none",
           }}
         >
-          <canvas ref={outRef} className="absolute inset-0 h-full w-full" />
+          <canvas ref={outRef} data-role="output" className="absolute inset-0 h-full w-full" />
         </div>
       )}
       {result && (
         <canvas
           ref={diffRef}
+          data-role="difference"
           className="absolute inset-0 h-full w-full"
           style={{ display: mode === "diff" ? "block" : "none" }}
         />

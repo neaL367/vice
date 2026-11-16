@@ -44,9 +44,8 @@ test("studio shows input and produces output", async ({ page }) => {
   const out = await (async () => {
     for (let i = 0; i < 50; i++) {
       const o = await page.evaluate(() => {
-        const cs = [...document.querySelectorAll("canvas")];
-        const c = cs[cs.length - 1] as HTMLCanvasElement;
-        if (c.width !== 1536) return null;
+        const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement | null;
+        if (!c || c.width !== 1536) return null;
         const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
         let mn = 255;
         let mx = 0;
@@ -111,7 +110,19 @@ test("controls all work without overlap errors", async ({ page }) => {
       const r = c.getBoundingClientRect();
       return { w: r.width, h: r.height };
     });
-  const before = await size();
+  // Zoom eases toward its target, so poll until the rendered size stops
+  // moving; measuring mid-glide made this comparison flaky.
+  const settle = async () => {
+    let prev = await size();
+    for (let i = 0; i < 30; i++) {
+      await page.waitForTimeout(80);
+      const cur = await size();
+      if (Math.abs(cur.w - prev.w) < 0.5 && Math.abs(cur.h - prev.h) < 0.5) return cur;
+      prev = cur;
+    }
+    return prev;
+  };
+  const before = await settle();
   await page.mouse.move(600, 400);
   await page.mouse.wheel(0, -400);
   // Poll: wheel dispatch resolves before React flushes the re-render.
@@ -119,7 +130,8 @@ test("controls all work without overlap errors", async ({ page }) => {
     .poll(async () => (await size()).w, { timeout: 5000 })
     .toBeGreaterThan(before.w + 5);
   await page.getByRole("button", { name: "Fit to view" }).click();
-  const fit = await size();
+  // Same easing applies on the way back: settle before comparing.
+  const fit = await settle();
   expect(Math.abs(fit.w - before.w)).toBeLessThan(2);
 
   // Drag reveals: press left-of-center and drag right, split follows.
@@ -220,17 +232,20 @@ test("divider grip drags while zoomed; pan stays clamped", async ({ page }) => {
 
   const slider = page.getByLabel("Reveal comparison");
   // Zoom in hard, then drag the divider grip: split must still follow.
+  const inputWidth = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('[data-role="input"]') as HTMLCanvasElement;
+      return el.getBoundingClientRect().width;
+    });
   await page.mouse.move(640, 400);
-  await page.mouse.wheel(0, -900);
-  await expect
-    .poll(async () => {
-      const c = await page.evaluate(() => {
-        const el = document.querySelectorAll("canvas")[0] as HTMLCanvasElement;
-        return el.getBoundingClientRect().width;
-      });
-      return c;
-    }, { timeout: 5000 })
-    .toBeGreaterThan(1200);
+  // onWheel clamps each tick to +/-100 so motion compounds smoothly, so a single
+  // -900 event only reaches ~1.16x. Wheel repeatedly until actually zoomed in.
+  for (let i = 0; i < 12; i++) {
+    await page.mouse.wheel(0, -100);
+    await page.waitForTimeout(140);
+    if ((await inputWidth()) > 1200) break;
+  }
+  await expect.poll(inputWidth, { timeout: 5000 }).toBeGreaterThan(1200);
   const grip = page.locator('[aria-hidden="true"] > div:has-text("⟷")').first();
   const box = await grip.boundingBox();
   if (!box) throw new Error("grip not found");
@@ -416,8 +431,8 @@ test("8x upscale works on small inputs", async ({ page }) => {
   await page.getByRole("button", { name: "Upscale" }).click();
   await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 120000 });
   const dims = await page.evaluate(() => {
-    const cs = [...document.querySelectorAll("canvas")];
-    const c = cs[cs.length - 1] as HTMLCanvasElement;
+    const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement | null;
+    if (!c) throw new Error("output canvas missing");
     return { w: c.width, h: c.height };
   });
   expect(dims).toEqual({ w: 512, h: 512 });
@@ -496,15 +511,15 @@ test("large input upscales through tiles", async ({ page }) => {
   await page.getByRole("button", { name: "Upscale" }).click();
   await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 180000 });
   const dims = await page.evaluate(() => {
-    const cs = [...document.querySelectorAll("canvas")];
-    const c = cs[cs.length - 1] as HTMLCanvasElement;
+    const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement | null;
+    if (!c) throw new Error("output canvas missing");
     return { w: c.width, h: c.height };
   });
   expect(dims).toEqual({ w: 3200, h: 3200 });
   // Step survives tiling: dark left, bright right, no blank seams.
   const spread = await page.evaluate(() => {
-    const cs = [...document.querySelectorAll("canvas")];
-    const c = cs[cs.length - 1] as HTMLCanvasElement;
+    const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement | null;
+    if (!c) throw new Error("output canvas missing");
     const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
     const at = (x: number, y: number) => d[(y * c.width + x) * 4];
     return { left: at(100, 100), right: at(3100, 100), mid: at(1600, 1600) };
@@ -604,8 +619,8 @@ test("burst fuses multiple frames", async ({ page }) => {
   await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 120000 });
   await expect(page.getByText("fused 5", { exact: false })).toBeVisible();
   const dims = await page.evaluate(() => {
-    const cs = [...document.querySelectorAll("canvas")];
-    const c = cs[cs.length - 1] as HTMLCanvasElement;
+    const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement | null;
+    if (!c) throw new Error("output canvas missing");
     return { w: c.width, h: c.height };
   });
   expect(dims).toEqual({ w: 128, h: 128 });
