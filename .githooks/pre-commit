@@ -1,9 +1,24 @@
 #!/bin/sh
-# Pre-commit guardrail: reference suite must be green (fast, ~10s).
-# Installed via: git config core.hooksPath .githooks
+# Pre-commit guardrail.
+#
+# research/ref is local-only by policy (.gitignore) and is absent from a fresh
+# clone, where "bun test research/ref" exits 1 unconditionally and blocks every
+# commit. Run the reference suite when it exists, otherwise fall back to the
+# committed WASM constraint gate, which needs no local-only tree.
 set -e
-if ! command -v bun >/dev/null 2>&1; then
-  echo "pre-commit: bun not found on PATH, skipping tests" >&2
-  exit 0
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+if [ -d research/ref ] && command -v bun >/dev/null 2>&1; then
+  echo "pre-commit: reference suite (research/ref)"
+  bun test research/ref
+elif command -v node >/dev/null 2>&1; then
+  echo "pre-commit: WASM constraint gate (tools/eval/run-golden.mjs)"
+  node tools/eval/run-golden.mjs
+else
+  echo "pre-commit: neither research/ref nor node available, skipping" >&2
 fi
-bun test research/ref
+
+# The photo fidelity bench is optional here: it needs the gitignored Kodak
+# corpus and ~12 s. Run it manually (or in CI) rather than on every commit.
