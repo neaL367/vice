@@ -98,6 +98,11 @@ box projection) → integer-exact block quantization.
 A single-surface comparison workspace:
 - **Input:** Drag & drop single images or bursts, browse files, or paste directly
   from your clipboard (`Ctrl+V`).
+- **Verify, on your own result:** one click checks every output block against the
+  pixel it came from and reports `exact · N blocks` — the range guarantee,
+  measured on the pixels you are looking at rather than asserted in a README. On
+  the opt-in noise path it reports the deviation instead (`N/M off · max X`),
+  because that path waives the guarantee on purpose.
 - **Interactive inspection:** Drag the divider to reveal original vs enlarged,
   zoom and pan freely with high-DPI canvas rendering.
 - **Control & cancellation:** Scale toggles (2×, 3×, 4×, 8×) with instant job
