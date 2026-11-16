@@ -15,6 +15,27 @@ double linear_to_srgb(double v);
 void rgb_to_ycocg(double r, double g, double b, double* y, double* co, double* cg);
 void ycocg_to_rgb(double y, double co, double cg, double* r, double* g, double* b);
 
+// H12 (chroma-from-luma detail injection, evaluated 2026-11, verdict: KILLED).
+// Proposal: chroma carries little independent detail at edges, so replace part
+// of the reconstructed chroma's block-zero-mean high-frequency component with
+// the luma's, scaled by a locally regressed slope a = cov(C,Y)/var(Y) taken
+// from the LR. Injection is per s x s block and zero-mean, so exact block sums
+// and the determinism contract survive by construction.
+// Measured on the 24-image Kodak corpus at 2x, k = injection strength, RGB
+// PSNR / chroma MAE (overall, top-decile luma edges) against full-res truth:
+//   RGB input   k=0   29.484 dB / 0.701 / 1.155
+//              k=0.5  29.464     / 0.741 / 1.275
+//              k=1.0  29.416     / 0.839 / 1.592
+//  4:2:0 input  k=0   29.224     / 1.404 (chroma MAE only)
+//              k=0.5  29.224     / 1.394
+//              k=1.0  29.214     / 1.405
+// Every metric moves the wrong way and monotonically in k: chroma detail
+// predicted from luma is strictly worse than the detail the loop already
+// recovers from the LR chroma itself, even when that chroma arrived
+// subsampled. The premise (chroma detail is redundant with luma) does not hold
+// at this operating point; CFL belongs to codecs that must synthesise chroma
+// they never transmitted. Reproduce: .scratch/probe/cfl2.mjs, cfl420.mjs.
+//
 // H9 (linear-light pipeline, experimental): v1 averages gamma-encoded bytes,
 // but box decimation is physically light-averaging. The working space here
 // is linear light scaled ×255, so every tuned constant (descriptor thresholds
