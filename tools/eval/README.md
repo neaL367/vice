@@ -167,6 +167,34 @@ Holds the three claims of the opt-in noise path: enabling it with ε=0 costs
 deliberate downside — over-declaring ε on a clean image costs 0.19 dB — because
 that is the risk the UI has to communicate.
 
+## ISO calibration (noise path)
+
+```sh
+bun tools/eval/calibrate-iso.mjs --selftest        # estimator bias, synthetic
+bun tools/eval/calibrate-iso.mjs <folder-of-jpegs> # real files with EXIF ISO
+```
+
+The noise path derives its eps from EXIF ISO through `eps = 0.5 * k *
+sqrt(ISO/100)`, and **k is not yet calibrated against real camera files** — it is
+0.90 from a plausibility argument, not a fit. This tool is what closes that:
+point it at a folder of ISO-tagged photos and it prints the per-file sigma
+estimate (MAD of a 4-neighbour laplacian over the quietest blocks, ignoring
+samples next to 8×8 JPEG boundaries) and the fitted k.
+
+`--selftest` quantifies the estimator's own bias on synthetic frames:
+
+| true sigma | measured (JPEG q90) | measured (lossless) |
+|---|---|---|
+| 2 | 2.45 | 0.00 |
+| 4 | 4.90 | 1.96 |
+| 8 | 9.80 | 7.84 |
+| 16 | 19.61 | 18.14 |
+
+Read that as: JPEG blocking still inflates readings by ~23% even after skipping
+boundary samples, and the quiet-block selection under-reads pure noise at low
+sigma (no texture to exclude). Real photos sit between those regimes, which is
+exactly why the constant needs real files rather than more synthetic work.
+
 ## Web 16-bit data path
 
 ```sh
