@@ -10,6 +10,7 @@
     "sets": "bun research/ref/sets.ts",
     "golden": "node tools/eval/run-golden.mjs",
     "bench:photos": "node tools/eval/bench-photos.mjs",
-    "bench:photos:update": "node tools/eval/bench-photos.mjs --update --verbose"
+    "bench:photos:update": "node tools/eval/bench-photos.mjs --update --verbose",
+    "check:16bit": "node tools/eval/check-16bit.mjs"
   }
 }

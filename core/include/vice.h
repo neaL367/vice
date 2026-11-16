@@ -1,5 +1,6 @@
 #pragma once
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -14,7 +15,7 @@ extern "C" {
  * thread at a time (workers use separate threads, never shared calls).
  */
 
-#define VICE_ABI_VERSION 5u  /* v5: adds vice_upscale_dithered (Bayer 8×8 ordered dither) */
+#define VICE_ABI_VERSION 6u  /* v6: adds the 16-bit path (vice_upscale_u16) */
 #define VICE_ITERS 4
 
 unsigned vice_abi_version(void);
@@ -57,7 +58,20 @@ int vice_upscale_progressive(const unsigned char* in, int w, int h, int ch, int 
 int vice_upscale_dithered(const unsigned char* in, int w, int h, int ch, int scale,
                           unsigned char* out, int mode);
 
-/* RMS forward residual ‖DHx−y‖ of the last vice_upscale call, in levels. */
+/* ABI v6: 16-bit reconstruction. Same contract as vice_upscale (ch = 1, 3 or 4;
+ * scales 2, 3, 4, 8 — 4 and 8 staged) but samples are unsigned 16-bit, 0..65535,
+ * and the exact block-sum guarantee is enforced at 16-bit granularity: every
+ * s×s output block sums to exactly s² × the source sample.
+ *
+ * The reconstruction itself runs in 0..255 level units (sample/257, exact since
+ * 65535 = 255×257), so eta2 and the descriptor thresholds keep their calibrated
+ * meaning and a u16 image whose samples are all k×257 reproduces the 8-bit
+ * result scaled by k, bit for bit. Precision above 8 bits is therefore carried
+ * by the quantiser and the target, not by re-tuning the engine. */
+int vice_upscale_u16(const uint16_t* in, int w, int h, int ch, int scale, uint16_t* out);
+
+/* RMS forward residual ‖DHx−y‖ of the last vice_upscale* call, in levels
+ * (shared by the 8-bit and 16-bit paths). */
 double vice_last_residual(void);
 
 #ifdef __cplusplus

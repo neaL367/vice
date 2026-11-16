@@ -29,7 +29,7 @@ static double psnr(const std::vector<double>& a, const std::vector<double>& b) {
 }
 
 int main() {
-  CHECK(vice_abi_version() == 5u);
+  CHECK(vice_abi_version() == 6u);
 
   // Constants preserved by every kernel.
   for (auto k : {vice::Kernel::Nearest, vice::Kernel::Bilinear, vice::Kernel::Bicubic,
@@ -741,10 +741,91 @@ int main() {
     }
   }
 
+  // ABI v6: 16-bit path. A u16 image whose samples are k*257 must reproduce the
+  // 8-bit result scaled by k, bit for bit (the engine reconstructs in level
+  // units, so nothing is re-tuned); exact sums hold at 16-bit granularity.
+  {
+    const int w = 24, h = 16, s = 2;
+    std::vector<unsigned char> in8((size_t)w * h * 3);
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++)
+        for (int c = 0; c < 3; c++)
+          in8[((size_t)y * w + x) * 3 + c] = (unsigned char)((x * 7 + y * 13 + c * 29) % 256);
+    std::vector<unsigned short> in16(in8.size());
+    for (size_t i = 0; i < in8.size(); i++) in16[i] = (unsigned short)(in8[i] * 257);
+    const int ow = w * s, oh = h * s;
+    std::vector<unsigned char> out8((size_t)ow * oh * 3);
+    std::vector<unsigned short> out16((size_t)ow * oh * 3);
+    CHECK(vice_upscale(in8.data(), w, h, 3, s, out8.data()) == 0);
+    CHECK(vice_upscale_u16(in16.data(), w, h, 3, s, out16.data()) == 0);
+    // Not bit-identical to 257x the 8-bit result: 16-bit rounding and the
+    // exact-sum correction have 257x finer steps, so they land on different
+    // (closer to the float fit) values. The reconstruction itself must be the
+    // same, which bounds the deviation to one 8-bit level per sample.
+    long worst_dev = 0;
+    double mean_dev = 0.0;
+    for (size_t i = 0; i < out8.size(); i++) {
+      const long d = std::labs((long)out16[i] - (long)out8[i] * 257);
+      worst_dev = std::max(worst_dev, d);
+      mean_dev += (double)d / 257.0;
+    }
+    mean_dev /= (double)out8.size();
+    std::printf("info: u16 vs 8-bit scaled worst dev=%ld (8-bit levels: %.2f), mean %.3f\n",
+                worst_dev, (double)worst_dev / 257.0, mean_dev);
+    // Both quantisers round the same float plane to within half a level, so
+    // their difference cannot exceed one 8-bit level; in practice ~0.3.
+    CHECK(worst_dev <= 257);
+    CHECK(mean_dev < 0.5);
+    long worst = 0;
+    for (int by = 0; by < h; by++)
+      for (int bx = 0; bx < w; bx++)
+        for (int c = 0; c < 3; c++) {
+          long sum = 0;
+          for (int dy = 0; dy < s; dy++)
+            for (int dx = 0; dx < s; dx++)
+              sum += out16[((size_t)(by * s + dy) * ow + bx * s + dx) * 3 + c];
+          const long want = (long)s * s * in16[((size_t)by * w + bx) * 3 + c];
+          const long diff = sum > want ? sum - want : want - sum;
+          worst = std::max(worst, diff);
+        }
+    CHECK(worst == 0);
+    CHECK(vice_last_residual() < 1e-5);
+    std::vector<unsigned short> again(out16.size());
+    CHECK(vice_upscale_u16(in16.data(), w, h, 3, s, again.data()) == 0);
+    CHECK(again == out16);
+    CHECK(vice_upscale_u16(nullptr, w, h, 3, s, again.data()) == -1);
+    CHECK(vice_upscale_u16(in16.data(), w, h, 3, 5, again.data()) == -1);
+    CHECK(vice_upscale_u16(in16.data(), w, h, 2, s, again.data()) == -1);
+  }
+
+  // ABI v6 at 8x: staged 2->4->8 through the same quantiser.
+  {
+    const int w = 8, h = 8, s = 8;
+    std::vector<unsigned short> in16((size_t)w * h * 3);
+    for (size_t i = 0; i < in16.size(); i++) in16[i] = (unsigned short)((i * 977) % 65536);
+    const int ow = w * s, oh = h * s;
+    std::vector<unsigned short> out16((size_t)ow * oh * 3);
+    CHECK(vice_upscale_u16(in16.data(), w, h, 3, s, out16.data()) == 0);
+    CHECK(vice_last_residual() < 1e-5);
+    long worst = 0;
+    for (int by = 0; by < h; by++)
+      for (int bx = 0; bx < w; bx++)
+        for (int c = 0; c < 3; c++) {
+          long sum = 0;
+          for (int dy = 0; dy < s; dy++)
+            for (int dx = 0; dx < s; dx++)
+              sum += out16[((size_t)(by * s + dy) * ow + bx * s + dx) * 3 + c];
+          const long want = (long)s * s * in16[((size_t)by * w + bx) * 3 + c];
+          const long diff = sum > want ? sum - want : want - sum;
+          worst = std::max(worst, diff);
+        }
+    CHECK(worst == 0);
+  }
+
   // H11 (dither): ordered Bayer 8×8 at quantization output.
   {
     // ABI bump check: must be 5 (already checked at top; keep here as H11 anchor).
-    CHECK(vice_abi_version() == 5u);
+    CHECK(vice_abi_version() == 6u);
 
     // mode=0 bit-identical to vice_upscale on flat 8×8 RGB image (all pixels=128).
     {

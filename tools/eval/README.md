@@ -142,6 +142,19 @@ Reference numbers on the shipped build: mean PSNR **27.377 dB**, edge
 **21.301 dB**, ringing **0.160 levels/px** over 48 cases (24 images × 2×,4×,
 ~12 s).
 
+## 16-bit gate
+
+```sh
+node tools/eval/check-16bit.mjs
+```
+
+Reconstructs a synthetic 16-bit image whose fine structure (amplitude 180/65535,
+i.e. 0.7 of an 8-bit level) is invisible after 8-bit rounding, then asserts
+three things: exact 16-bit block sums, a forward residual under 1e-5, and at
+least +1 dB over the 8-bit path. Current numbers: 62.29 dB vs 56.32 dB
+(+5.98), sums exact, residual 1.0e-14. It also checks the ABI version, so it
+fails loudly if the WASM and the JS layer drift apart.
+
 ## File Layout
 
 ```
@@ -150,6 +163,7 @@ tools/eval/
 ├── baselines.json        # Stored constraint baselines
 ├── bench-photos.mjs      # Fidelity bench (PSNR / edge / ringing) on real photos
 ├── photo-baselines.json  # Per-case fidelity baselines
+├── check-16bit.mjs       # 16-bit path gate (depth, exact sums, residual)
 ├── data/photos/          # Kodak corpus (gitignored)
 └── README.md             # This file
 ```

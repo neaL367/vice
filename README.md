@@ -30,6 +30,14 @@ box projection) → integer-exact block quantization.
 
 - Scales 2×/3× run single-stage; **4× stages 2→4** (+0.07 dB, no reversals);
   **8× chains 2→4→8**, each stage projecting against the original input.
+- **16-bit I/O (ABI v6).** `vice_upscale_u16` takes and returns unsigned 16-bit
+  samples and enforces the exact block-sum guarantee at 16-bit granularity. The
+  reconstruction runs in the engine's native 0–255 level units (sample/257,
+  exact since 65535 = 255×257), so no constant is re-tuned and an 8-bit image
+  promoted to 16-bit reproduces the 8-bit result to within the finer rounding
+  grid. Structure narrower than one 8-bit level survives end to end: on a 16-bit
+  synthetic carrying 0.7-level detail the 16-bit path measures **62.29 dB**
+  against **56.32 dB** for the 8-bit path (`node tools/eval/check-16bit.mjs`).
 - **Overshoot regularization (retuned 2026-11).** The R_edge penalty suppresses
   ringing by pulling pixels back inside the LR-derived envelope before each
   projection. Raising `REG_ETA2_DEFAULT` 0.05 → 0.50 lifted mean PSNR **+0.15 dB

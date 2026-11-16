@@ -85,63 +85,164 @@ void quantize_exact(const double* blk, int s, double target, unsigned char* out)
 unsigned vice_abi_version(void) { return VICE_ABI_VERSION; }
 
 namespace {
-// One channel: staged 2→4 at scale 4, single-stage otherwise; exact-sum
-// quantization at the final scale. Optional clamp override keeps tiled runs
-// consistent with whole-image runs (tiles pass the global channel range).
-// Returns the worst stage residual.
-double upscale_channel(const std::vector<double>& lr, int w, int h, int scale,
-                       unsigned char* out, int ow, int ch, int c, const double* clamp_lo_hi) {
-  // Constant-channel fast path: If all pixels in the channel are identical (such as
-  // alpha=255 in 4-channel images, or uniform background tiles), the mathematical
-  // IBP reconstruction is an exact constant field with residual 0.0, and exact block sums
-  // (s^2 * y) are identically preserved with 0 quantization error.
+// One channel of reconstruction, no quantisation: the float64 HR plane in
+// 0..255 "level" units, which is what every tuned constant (eta2, descriptor
+// thresholds) is calibrated in. Constant channels are reported, not expanded.
+// Scales 4 and 8 stage hierarchically (2→4, 2→4→8); 2 and 3 are single-stage.
+struct ChannelFit {
+  std::vector<double> x;
+  double worst = 0.0;   // worst stage residual vs the observation
+  bool constant = false;
+  double value = 0.0;
+};
+
+ChannelFit fit_channel(const std::vector<double>& lr, int w, int h, int scale,
+                       const double* clamp_lo_hi) {
+  ChannelFit fit;
   const size_t n_lr = static_cast<size_t>(w) * h;
   const double v0 = lr[0];
   bool is_constant = true;
   for (size_t i = 1; i < n_lr; ++i) {
-    if (lr[i] != v0) {
-      is_constant = false;
-      break;
-    }
+    if (lr[i] != v0) { is_constant = false; break; }
   }
   if (is_constant) {
-    const unsigned char b0 = static_cast<unsigned char>(std::round(std::max(0.0, std::min(255.0, v0))));
+    fit.constant = true;
+    fit.value = v0;
+    return fit;
+  }
+  const vice::DeblockParams deblock{kDeblockEta3, 0.5};
+  if (scale == 4 || scale == 8) {
+    auto p = vice::reconstruct_progressive(lr, w, h, scale, VICE_ITERS, clamp_lo_hi, &deblock);
+    for (const auto& st : p.stages) fit.worst = std::max(fit.worst, st.residual_vs_y);
+    fit.x = std::move(p.final);
+  } else {
+    auto r = vice::reconstruct_ibp(lr, w, h, scale, VICE_ITERS, nullptr, clamp_lo_hi, &deblock);
+    fit.worst = r.residuals.back();
+    fit.x = std::move(r.x);
+  }
+  return fit;
+}
+
+// One byte channel: fit, then integer-exact quantisation against the source.
+// Optional clamp override keeps tiled runs consistent with whole-image runs.
+double upscale_channel(const std::vector<double>& lr, int w, int h, int scale,
+                       unsigned char* out, int ow, int ch, int c, const double* clamp_lo_hi) {
+  // Constant-channel fast path: all pixels identical (alpha=255 in 4-channel
+  // images, uniform background tiles) reconstructs to an exact constant field,
+  // so block sums are preserved with zero quantisation error.
+  ChannelFit fit = fit_channel(lr, w, h, scale, clamp_lo_hi);
+  if (fit.constant) {
+    const unsigned char b0 =
+        static_cast<unsigned char>(std::round(std::max(0.0, std::min(255.0, fit.value))));
     const int oh = h * scale;
     for (int by = 0; by < oh; ++by) {
       const size_t row_offset = static_cast<size_t>(by) * ow * ch + c;
-      for (int bx = 0; bx < ow; ++bx) {
-        out[row_offset + static_cast<size_t>(bx) * ch] = b0;
-      }
+      for (int bx = 0; bx < ow; ++bx) out[row_offset + static_cast<size_t>(bx) * ch] = b0;
     }
     return 0.0;
   }
-
-  double worst = 0.0;
-  std::vector<double> blk(static_cast<size_t>(scale) * scale);
-  std::vector<unsigned char> qblk(static_cast<size_t>(scale) * scale);
-  std::vector<double> x;
-  const vice::DeblockParams deblock{kDeblockEta3, 0.5};
-  if (scale == 4) {
-    auto p = vice::reconstruct_progressive(lr, w, h, 4, VICE_ITERS, clamp_lo_hi, &deblock);
-    for (const auto& st : p.stages) worst = std::max(worst, st.residual_vs_y);
-    x = std::move(p.final);
-  } else {
-    auto r = vice::reconstruct_ibp(lr, w, h, scale, VICE_ITERS, nullptr, clamp_lo_hi, &deblock);
-    worst = r.residuals.back();
-    x = std::move(r.x);
-  }
+  const int s2 = scale * scale;
+  std::vector<double> blk((size_t)s2);
+  std::vector<unsigned char> qblk((size_t)s2);
   for (int by = 0; by < h; by++)
     for (int bx = 0; bx < w; bx++) {
       for (int dy = 0; dy < scale; dy++)
         for (int dx = 0; dx < scale; dx++)
-          blk[(size_t)dy * scale + dx] = x[(size_t)(by * scale + dy) * ow + bx * scale + dx];
-      quantize_exact(blk.data(), scale, (double)(scale * scale) * lr[(size_t)by * w + bx], qblk.data());
+          blk[(size_t)dy * scale + dx] = fit.x[(size_t)(by * scale + dy) * ow + bx * scale + dx];
+      quantize_exact(blk.data(), scale, (double)s2 * lr[(size_t)by * w + bx], qblk.data());
       for (int dy = 0; dy < scale; dy++)
         for (int dx = 0; dx < scale; dx++)
           out[(size_t)((by * scale + dy) * ow + bx * scale + dx) * ch + c] =
               qblk[(size_t)dy * scale + dx];
     }
-  return worst;
+  return fit.worst;
+}
+
+// 16-bit sibling of quantize_exact: identical greedy rule, 0..65535 headroom.
+void quantize_exact_u16(const double* blk, int s, double target, unsigned short* out) {
+  const int n = s * s;
+  int stack_vals[64];
+  double stack_frac[64];
+  std::vector<int> heap_vals;
+  std::vector<double> heap_frac;
+  int* vals = stack_vals;
+  double* frac = stack_frac;
+  if (n > 64) {
+    heap_vals.resize(n);
+    heap_frac.resize(n);
+    vals = heap_vals.data();
+    frac = heap_frac.data();
+  }
+  long sum = 0;
+  for (int i = 0; i < n; i++) {
+    const double c = std::max(0.0, std::min(65535.0, blk[i]));
+    int q = (int)std::floor(c + 0.5);
+    if (q < 0) q = 0;
+    if (q > 65535) q = 65535;
+    vals[i] = q;
+    frac[i] = c - q;
+    sum += q;
+  }
+  long err = std::lround(target) - sum;
+  while (err != 0) {
+    int best = -1;
+    if (err > 0) {
+      double bf = -1e9;
+      for (int i = 0; i < n; i++)
+        if (vals[i] < 65535 && frac[i] > bf) { bf = frac[i]; best = i; }
+      if (best < 0) break;
+      vals[best]++;
+      frac[best] -= 1.0;
+      err--;
+    } else {
+      double bf = 1e9;
+      for (int i = 0; i < n; i++)
+        if (vals[i] > 0 && frac[i] < bf) { bf = frac[i]; best = i; }
+      if (best < 0) break;
+      vals[best]--;
+      frac[best] += 1.0;
+      err++;
+    }
+  }
+  for (int i = 0; i < n; i++) out[i] = (unsigned short)vals[i];
+}
+
+// 16-bit channel. The reconstruction runs in level units (u16 scaled by
+// 255/65535 = 1/257), so every tuned constant keeps its meaning and a u16 image
+// whose samples are exactly k*257 reconstructs to exactly k times the 8-bit
+// result. The fit is then scaled back to full 16-bit range and quantised with
+// block sums pinned to s^2 * source, at 16-bit granularity.
+double upscale_channel_u16(const std::vector<double>& lr, const unsigned short* src,
+                           int w, int h, int scale, unsigned short* out, int ow, int ch, int c,
+                           const double* clamp_lo_hi) {
+  ChannelFit fit = fit_channel(lr, w, h, scale, clamp_lo_hi);
+  if (fit.constant) {
+    const double v = std::round(std::max(0.0, std::min(65535.0, fit.value * 257.0)));
+    const unsigned short b0 = (unsigned short)v;
+    const int oh = h * scale;
+    for (int by = 0; by < oh; ++by) {
+      const size_t row_offset = static_cast<size_t>(by) * ow * ch + c;
+      for (int bx = 0; bx < ow; ++bx) out[row_offset + static_cast<size_t>(bx) * ch] = b0;
+    }
+    return 0.0;
+  }
+  const int s2 = scale * scale;
+  std::vector<double> blk((size_t)s2);
+  std::vector<unsigned short> qblk((size_t)s2);
+  for (int by = 0; by < h; by++)
+    for (int bx = 0; bx < w; bx++) {
+      for (int dy = 0; dy < scale; dy++)
+        for (int dx = 0; dx < scale; dx++)
+          blk[(size_t)dy * scale + dx] =
+              fit.x[(size_t)(by * scale + dy) * ow + bx * scale + dx] * 257.0;
+      quantize_exact_u16(blk.data(), scale,
+                         (double)s2 * (double)src[(size_t)(by * w + bx) * ch + c], qblk.data());
+      for (int dy = 0; dy < scale; dy++)
+        for (int dx = 0; dx < scale; dx++)
+          out[(size_t)((by * scale + dy) * ow + bx * scale + dx) * ch + c] =
+              qblk[(size_t)dy * scale + dx];
+    }
+  return fit.worst;
 }
 }  // namespace
 
@@ -158,6 +259,29 @@ int vice_upscale(const unsigned char* in, int w, int h, int ch, int scale, unsig
     // no reversals); 2/3 stay single-stage. Intermediates are float64;
     // exact-sum quantization applies once at the final scale below.
     worst = std::max(worst, upscale_channel(lr, w, h, scale, out, ow, ch, c, nullptr));
+  }
+  g_last_residual = worst;
+  return 0;
+}
+
+// ABI v6: 16-bit path. Samples are 0..65535. The reconstruction runs in the
+// engine's native level units (sample / 257, because 65535 = 255 * 257), so
+// eta2, the descriptor thresholds and the stage policy all keep their meaning;
+// the fit is then scaled back and quantised with every s x s block summing to
+// exactly s^2 * source at 16-bit granularity. Scales 2, 3, 4, 8 (4 and 8 staged
+// 2->4 and 2->4->8, same as the 8-bit path).
+int vice_upscale_u16(const unsigned short* in, int w, int h, int ch, int scale,
+                     unsigned short* out) {
+  if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
+      (scale != 2 && scale != 3 && scale != 4 && scale != 8))
+    return -1;
+  const int ow = w * scale;
+  double worst = 0.0;
+  std::vector<double> lr(static_cast<size_t>(w) * h);
+  for (int c = 0; c < ch; c++) {
+    for (int i = 0; i < w * h; i++) lr[(size_t)i] = in[(size_t)i * ch + c] / 257.0;
+    worst = std::max(worst,
+                     upscale_channel_u16(lr, in, w, h, scale, out, ow, ch, c, nullptr));
   }
   g_last_residual = worst;
   return 0;

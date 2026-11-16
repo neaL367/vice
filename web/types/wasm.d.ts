@@ -1,10 +1,11 @@
-// Vice WASM core surface (ABI 4). The Emscripten glue is served from
+// Vice WASM core surface (ABI 6). The Emscripten glue is served from
 // public/wasm at runtime (non-literal runtime-only dynamic import in
 // lib/engine.ts), so it has no bundled types; this declares what the
 // engine layer may call. Kept in sync with core/wasm-build.ps1
 // EXPORTED_FUNCTIONS.
 export interface ViceCore {
   readonly HEAPU8: Uint8Array<ArrayBuffer>;
+  readonly HEAPU16: Uint16Array<ArrayBuffer>;
   readonly _malloc: (n: number) => number;
   readonly _free: (p: number) => void;
   readonly _vice_abi_version: () => number;
@@ -25,6 +26,15 @@ export interface ViceCore {
     scale: number,
     outPtr: number,
     clampLoHiPtr: number,
+  ) => number;
+  // ABI v6: 16-bit samples, same contract; scales 2, 3, 4, 8 (4 and 8 staged).
+  readonly _vice_upscale_u16: (
+    inPtr: number,
+    w: number,
+    h: number,
+    ch: number,
+    scale: number,
+    outPtr: number,
   ) => number;
   readonly _vice_upscale_progressive: (
     inPtr: number,
