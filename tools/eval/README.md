@@ -93,7 +93,27 @@ node tools/eval/bench-photos.mjs --update
 
 # Other scales (default 2,4; 8 needs ~1 GB and a while)
 node tools/eval/bench-photos.mjs --scales 2,3,4,8
+
+# Score Lanczos-3 / bicubic / Mitchell through the same quantiser (~1 min)
+node tools/eval/bench-photos.mjs --baselines
 ```
+
+`--baselines` answers "is the loop actually worth it?" on the same cases: each
+fixed kernel is upsampled with the engine's own edge and weight conventions,
+then quantised s×s at a time under the identical exact-sum contract, so the
+difference is purely how samples between grid points get chosen. Current
+numbers (24 images, 48 cases):
+
+| scale | engine | lanczos3 | bicubic | mitchell |
+|---|---|---|---|---|
+| 2× | 29.26 | 29.08 (−0.18) | 29.02 (−0.24) | 28.98 (−0.28) |
+| 4× | 25.49 | 25.29 (−0.20) | 25.31 (−0.18) | 25.30 (−0.19) |
+
+So the guarded loop buys **+0.18 dB** over the best fixed kernel here. The
+margin is real but small, and it is not where the product's value lives — the
+guarantees are. Treat these baselines as the control group for future
+hypotheses: anything that cannot beat bicubic + exact sums by a clear margin
+is not buying quality.
 
 **Method.** LR = s×s box mean of the truth — the operator the engine assumes.
 PSNR is measured on luma Y against the truth (fidelity, not consistency).

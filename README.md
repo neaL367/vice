@@ -58,7 +58,10 @@ box projection) → integer-exact block quantization.
   `bench-photos.mjs` gates mean PSNR, edge-band PSNR and ringing on the 24-image
   Kodak corpus (currently 27.377 dB / 21.301 dB / 0.160 levels-per-pixel over
   48 cases), and fails the build if any case drops >0.05 dB or rings >0.15
-  more than its baseline.
+  more than its baseline. `--baselines` scores Lanczos-3, bicubic and Mitchell
+  through the same exact-sum quantiser: the loop leads the best fixed kernel by
+  **+0.18 dB at 2× and +0.18 dB at 4×** on that corpus (29.26 vs 29.08, 25.49
+  vs 25.31).
 
 ## The studio
 

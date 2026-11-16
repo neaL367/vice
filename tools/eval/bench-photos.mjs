@@ -39,6 +39,7 @@ const MAX_RINGING_GROWTH = 0.15;
 const argv = process.argv.slice(2);
 const UPDATE = argv.includes("--update");
 const VERBOSE = argv.includes("--verbose");
+const BASELINES_MODE = argv.includes("--baselines");
 const scalesArg = argv.indexOf("--scales");
 const SCALES = scalesArg >= 0 ? argv[scalesArg + 1].split(",").map(Number) : [2, 4];
 
@@ -156,6 +157,102 @@ function boxDown(src, w, h, s, ch) {
   return { d: out, w: lw, h: lh };
 }
 
+// --- fixed-kernel baselines (report only) -------------------------------
+// Same kernels, mirror edges and per-pixel weight normalisation as
+// core/src/kernels.cpp, so a baseline differs from the engine only in how
+// the samples between grid points are chosen. Each baseline is quantised
+// s x s at a time under the same exact-sum contract, otherwise the comparison
+// would confound reconstruction quality with the quantiser.
+function sinc(x) { if (x === 0) return 1; const px = Math.PI * x; return Math.sin(px) / px; }
+const lanczos3W = (x) => (Math.abs(x) < 3 ? sinc(x) * sinc(x / 3) : 0);
+function bicubicW(x) {
+  const ax = Math.abs(x), a = -0.5;
+  if (ax < 1) return (a + 2) * ax * ax * ax - (a + 3) * ax * ax + 1;
+  if (ax < 2) return a * ax * ax * ax - 5 * a * ax * ax + 8 * a * ax - 4 * a;
+  return 0;
+}
+function mitchellW(x) {
+  const ax = Math.abs(x), B = 1 / 3, C = 1 / 3;
+  if (ax < 1) return ((12 - 9 * B - 6 * C) * ax ** 3 + (-18 + 12 * B + 6 * C) * ax * ax + (6 - 2 * B)) / 6;
+  if (ax < 2) return ((-B - 6 * C) * ax ** 3 + (6 * B + 30 * C) * ax * ax + (-12 * B - 48 * C) * ax + (8 * B + 24 * C)) / 6;
+  return 0;
+}
+const mirror = (i, n) => (i < 0 ? -i : i >= n ? 2 * n - 2 - i : i);
+
+function resample(src, w, h, s, radius, wf) {
+  const ow = w * s, oh = h * s;
+  const out = new Float64Array(ow * oh), tmp = new Float64Array(ow * h);
+  const taps = (c, n) => {
+    const lo = Math.floor(c - radius) + 1, hi = Math.ceil(c + radius) - 1;
+    const list = []; let sum = 0;
+    for (let i = lo; i <= hi; i++) { const t = wf(c - i); if (t !== 0) { list.push([i, t]); sum += t; } }
+    return sum === 0 ? [] : list.map(([i, t]) => [mirror(i, n), t / sum]);
+  };
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < ow; x++) {
+      const ts = taps((x + 0.5) / s - 0.5, w);
+      let acc = 0;
+      for (const [ix, t] of ts) acc += src[y * w + ix] * t;
+      tmp[y * ow + x] = acc;
+    }
+  for (let y = 0; y < oh; y++) {
+    const ts = taps((y + 0.5) / s - 0.5, h);
+    for (let x = 0; x < ow; x++) {
+      let acc = 0;
+      for (const [iy, t] of ts) acc += tmp[iy * ow + x] * t;
+      out[y * ow + x] = acc;
+    }
+  }
+  return out;
+}
+
+// Same integer-exact rule as api.cpp's quantize_exact.
+function quantizePlane(f, w, h, s, target) {
+  const ow = w * s, oh = h * s, out = new Uint8Array(ow * oh);
+  const n = s * s;
+  for (let by = 0; by < h; by++)
+    for (let bx = 0; bx < w; bx++) {
+      const vals = new Array(n), frac = new Array(n);
+      for (let dy = 0; dy < s; dy++)
+        for (let dx = 0; dx < s; dx++) {
+          const i = dy * s + dx;
+          const c = Math.max(0, Math.min(255, f[(by * s + dy) * ow + bx * s + dx]));
+          vals[i] = Math.floor(c + 0.5);
+          frac[i] = c - vals[i];
+        }
+      let sum = 0;
+      for (let i = 0; i < n; i++) sum += vals[i];
+      let err = Math.round(s * s * target[by * w + bx]) - sum;
+      while (err !== 0) {
+        let best = -1;
+        if (err > 0) { let bf = -1e9; for (let i = 0; i < n; i++) if (vals[i] < 255 && frac[i] > bf) { bf = frac[i]; best = i; } if (best < 0) break; vals[best]++; frac[best] -= 1; err--; }
+        else { let bf = 1e9; for (let i = 0; i < n; i++) if (vals[i] > 0 && frac[i] < bf) { bf = frac[i]; best = i; } if (best < 0) break; vals[best]--; frac[best] += 1; err++; }
+      }
+      for (let dy = 0; dy < s; dy++)
+        for (let dx = 0; dx < s; dx++) out[(by * s + dy) * ow + bx * s + dx] = vals[dy * s + dx];
+    }
+  return out;
+}
+
+const KERNELS = [
+  ["lanczos3", 3, lanczos3W],
+  ["bicubic", 2, bicubicW],
+  ["mitchell", 2, mitchellW],
+];
+
+function runKernel(radius, wf, bytes, lw, lh, s, ch) {
+  const ow = lw * s, oh = lh * s;
+  const out = new Uint8Array(ow * oh * ch);
+  for (let c = 0; c < ch; c++) {
+    const plane = new Float64Array(lw * lh), target = new Uint8Array(lw * lh);
+    for (let i = 0; i < lw * lh; i++) { target[i] = bytes[i * ch + c]; plane[i] = target[i]; }
+    const up = resample(plane, lw, lh, s, radius, wf);
+    const q = quantizePlane(up, lw, lh, s, target);
+    for (let i = 0; i < ow * oh; i++) out[i * ch + c] = q[i];
+  }
+  return out;
+}
+
 const mod = await import(pathToFileURL(WASM).href);
 const core = await mod.default();
 const ABI = core._vice_abi_version();
@@ -209,7 +306,16 @@ for (const file of files) {
               acc += r.out[((by * s + dy) * r.ow + bx * s + dx) * ch + c];
           sumErr = Math.max(sumErr, Math.abs(acc - s * s * bytes[(by * lr.w + bx) * ch + c]));
         }
+    let kernels = null;
+    if (BASELINES_MODE) {
+      kernels = {};
+      for (const [name, radius, wf] of KERNELS) {
+        const kp = runKernel(radius, wf, bytes, lr.w, lr.h, s, ch);
+        kernels[name] = psnr(toY(kp, ch), truth);
+      }
+    }
     results[key] = {
+      kernels,
       psnr: psnr(y, truth),
       edgePsnr: band(y),
       ringing: ringing(y, truth, w, h),
@@ -236,6 +342,27 @@ const summary = {
   edgePsnr: mean((r) => r.edgePsnr),
   ringing: mean((r) => r.ringing),
 };
+if (BASELINES_MODE) {
+  const byScale = {};
+  for (const [key, r] of Object.entries(results)) {
+    if (!r.kernels) continue;
+    const sc = key.split("@")[1];
+    (byScale[sc] ||= []).push(r);
+  }
+  console.log("\nengine vs fixed kernels (same exact-sum quantisation, same test set):");
+  console.log("  scale   engine   lanczos3   bicubic   mitchell");
+  for (const [sc, rows] of Object.entries(byScale).sort()) {
+    const avg = (f) => rows.reduce((a, r) => a + f(r), 0) / rows.length;
+    const eng = avg((r) => r.psnr);
+    const d = (name) => {
+      const v = avg((r) => r.kernels[name]);
+      return v.toFixed(2) + " (" + (v - eng >= 0 ? "+" : "") + (v - eng).toFixed(2) + ")";
+    };
+    console.log("  " + sc.padEnd(6) + " " + eng.toFixed(2) + "   " +
+      d("lanczos3").padEnd(11) + " " + d("bicubic").padEnd(11) + " " + d("mitchell"));
+  }
+}
+
 const secs = ((Date.now() - t0) / 1000).toFixed(1);
 console.log("\ncorpus: " + files.length + " images, " + checked + " cases, scales " + SCALES.join("/") + "x, " + secs + "s");
 console.log("mean PSNR " + summary.psnr.toFixed(3) + " dB | edge " + summary.edgePsnr.toFixed(3) +
