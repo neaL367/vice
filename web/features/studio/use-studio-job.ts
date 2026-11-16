@@ -9,6 +9,7 @@ import {
   registerPreciseSource,
   toDisplayRgba,
 } from "../../lib/precise";
+import { upscaleTiled16, type Tile16Result, type Tile16Task } from "../../lib/tiling16";
 
 interface WorkerDone16 {
   type: "done16";
@@ -135,6 +136,104 @@ export function useStudioJob() {
 
     try {
       let done: WorkerDone | WorkerDone16;
+      // 16-bit sources large enough to tile run through the ranged entry with
+      // the global clamp range, mirroring the 8-bit tiled path.
+      // The ranged 16-bit entry takes RGB/RGBA only; a 16-bit grayscale source
+      // stays whole-image (and is refused by the memory ceiling if too large).
+      if (precise && precise.ch !== 1 && scale !== 8 && needsTiling(input.w, input.h, scale)) {
+        const t0 = performance.now();
+        const pending = new Set<(e: Error) => void>();
+        rejectRef.current = (err) => {
+          for (const r of pending) r(err);
+        };
+        const tileCh: 3 | 4 = precise.ch;
+        const result = await upscaleTiled16(
+          precise.samples,
+          input.w,
+          input.h,
+          tileCh,
+          scale,
+          (task: Tile16Task, lane: number) =>
+            new Promise<Tile16Result>((resolve, reject) => {
+              const wrk = workersRef.current[lane % workersRef.current.length];
+              let settled = false;
+              const cleanup = () => {
+                clearTimeout(timer);
+                wrk.removeEventListener("message", onMsg);
+                wrk.removeEventListener("error", onErr);
+                pending.delete(reject);
+              };
+              const finish = () => {
+                settled = true;
+                cleanup();
+              };
+              const onMsg = (ev: MessageEvent) => {
+                if (settled) return;
+                const m = ev.data;
+                if (m.id !== id || m.tileId !== task.tileId) return;
+                finish();
+                if (m.type === "error") reject(new Error(m.message));
+                else
+                  resolve({
+                    data: m.data as Uint16Array,
+                    validW: m.validW,
+                    validH: m.validH,
+                    vx0: m.vx0,
+                    vy0: m.vy0,
+                    residual: m.residual,
+                  });
+              };
+              const onErr = (ev: ErrorEvent) => {
+                if (settled) return;
+                finish();
+                reject(new Error(ev.message || "Worker error during 16-bit tile"));
+              };
+              const timer = setTimeout(() => {
+                if (settled) return;
+                finish();
+                reject(new Error("A 16-bit tile exceeded its compute deadline"));
+              }, 90_000);
+              pending.add(reject);
+              wrk.addEventListener("message", onMsg);
+              wrk.addEventListener("error", onErr);
+              wrk.postMessage(
+                {
+                  type: "tile16",
+                  id,
+                  tileId: task.tileId,
+                  samples: task.samples,
+                  pw: task.pw,
+                  ph: task.ph,
+                  ch: tileCh,
+                  scale,
+                  ranges: task.ranges,
+                  vx0: task.vx0,
+                  vy0: task.vy0,
+                  vx1: task.vx1,
+                  vy1: task.vy1,
+                  px0: task.px0,
+                  py0: task.py0,
+                },
+                { transfer: [task.samples.buffer] },
+              );
+            }),
+          {
+            lanes: Math.min(workers.length, 8),
+            onProgress: (d, total) =>
+              setJob((j) => (j.kind === "working" ? { ...j, progress: { done: d, total } } : j)),
+          },
+        );
+        rejectRef.current = null;
+        done = {
+          type: "done16",
+          id,
+          data: result.data,
+          w: result.w,
+          h: result.h,
+          residual: result.residual,
+          ms: performance.now() - t0,
+        };
+      } else
       if (scale !== 8 && !frames && !precise && needsTiling(input.w, input.h, scale)) {
         // Parallel multi-worker tiled execution across CPU cores
         const t0 = performance.now();

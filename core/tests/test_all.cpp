@@ -29,7 +29,7 @@ static double psnr(const std::vector<double>& a, const std::vector<double>& b) {
 }
 
 int main() {
-  CHECK(vice_abi_version() == 6u);
+  CHECK(vice_abi_version() == 7u);
 
   // Constants preserved by every kernel.
   for (auto k : {vice::Kernel::Nearest, vice::Kernel::Bilinear, vice::Kernel::Bicubic,
@@ -822,10 +822,62 @@ int main() {
     CHECK(worst == 0);
   }
 
+  // ABI v7: tiled 16-bit reconstruction must stitch bit-exactly against a
+  // whole-image run when every tile carries the global clamp range.
+  {
+    const int w = 40, h = 24, CH = 3, s = 2, ow = w * s, oh = h * s;
+    std::vector<unsigned short> in((size_t)w * h * CH);
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++)
+        for (int c = 0; c < CH; c++)
+          in[((size_t)y * w + x) * CH + c] =
+              (unsigned short)((x * 1600 + y * 900 + c * 7000) % 65536);
+    std::vector<unsigned short> whole((size_t)ow * oh * CH);
+    CHECK(vice_upscale_u16(in.data(), w, h, CH, s, whole.data()) == 0);
+
+    double range[6];
+    for (int c = 0; c < CH; c++) {
+      unsigned short lo = 65535, hi = 0;
+      for (int i = 0; i < w * h; i++) {
+        const unsigned short v = in[(size_t)i * CH + c];
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+      }
+      range[c * 2] = lo;
+      range[c * 2 + 1] = hi;
+    }
+
+    const int x0 = 16, x1 = 32, halo = 8;
+    const int px0 = std::max(0, x0 - halo), px1 = std::min(w, x1 + halo);
+    const int tw = px1 - px0, tow = tw * s;
+    std::vector<unsigned short> tile((size_t)tw * h * CH);
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < tw; x++)
+        for (int c = 0; c < CH; c++)
+          tile[((size_t)y * tw + x) * CH + c] = in[((size_t)y * w + (px0 + x)) * CH + c];
+    std::vector<unsigned short> tileOut((size_t)tow * oh * CH);
+    CHECK(vice_upscale_ranged_u16(tile.data(), tw, h, CH, s, tileOut.data(), range) == 0);
+
+    long mism = 0;
+    for (int y = 0; y < oh; y++)
+      for (int x = x0 * s; x < x1 * s; x++)
+        for (int c = 0; c < CH; c++)
+          if (tileOut[((size_t)y * tow + (x - px0 * s)) * CH + c] !=
+              whole[((size_t)y * ow + x) * CH + c])
+            mism++;
+    std::printf("info: tiled u16 vs whole-image mismatches=%ld\n", mism);
+    CHECK(mism == 0);
+
+    double inverted[6] = {0, 1, 2, 1, 0, 1};
+    CHECK(vice_upscale_ranged_u16(tile.data(), tw, h, CH, s, tileOut.data(), inverted) == -1);
+    CHECK(vice_upscale_ranged_u16(tile.data(), tw, h, CH, 5, tileOut.data(), range) == -1);
+    CHECK(vice_upscale_ranged_u16(nullptr, tw, h, CH, s, tileOut.data(), range) == -1);
+  }
+
   // H11 (dither): ordered Bayer 8×8 at quantization output.
   {
     // ABI bump check: must be 5 (already checked at top; keep here as H11 anchor).
-    CHECK(vice_abi_version() == 6u);
+    CHECK(vice_abi_version() == 7u);
 
     // mode=0 bit-identical to vice_upscale on flat 8×8 RGB image (all pixels=128).
     {

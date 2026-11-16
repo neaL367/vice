@@ -287,6 +287,33 @@ int vice_upscale_u16(const unsigned short* in, int w, int h, int ch, int scale,
   return 0;
 }
 
+// ABI v7: tiled 16-bit. Same per-channel contract as vice_upscale_u16, except
+// the clamp range is caller-supplied (global channel range, in 16-bit sample
+// units) so tiles stitch bit-exactly against a whole-image run.
+int vice_upscale_ranged_u16(const unsigned short* in, int w, int h, int ch, int scale,
+                            unsigned short* out, const double* clamp_lo_hi) {
+  if (!in || !out || !clamp_lo_hi || w <= 0 || h <= 0 ||
+      (ch != 1 && ch != 3 && ch != 4) || (scale != 2 && scale != 3 && scale != 4))
+    return -1;
+  for (int c = 0; c < ch; c++)
+    if (!valid_range(clamp_lo_hi[(size_t)c * 2], clamp_lo_hi[(size_t)c * 2 + 1]) ||
+        clamp_lo_hi[(size_t)c * 2] < 0.0 || clamp_lo_hi[(size_t)c * 2 + 1] > 65535.0)
+      return -1;
+  const int ow = w * scale;
+  double worst = 0.0;
+  std::vector<double> lr(static_cast<size_t>(w) * h);
+  for (int c = 0; c < ch; c++) {
+    for (int i = 0; i < w * h; i++) lr[(size_t)i] = in[(size_t)i * ch + c] / 257.0;
+    // The clamp reaches fit_channel in level units, like every other constant.
+    const double range[2] = {clamp_lo_hi[(size_t)c * 2] / 257.0,
+                             clamp_lo_hi[(size_t)c * 2 + 1] / 257.0};
+    worst = std::max(worst,
+                     upscale_channel_u16(lr, in, w, h, scale, out, ow, ch, c, range));
+  }
+  g_last_residual = worst;
+  return 0;
+}
+
 // Tiled-reconstruction entry: identical to vice_upscale per channel except
 // the clamp range is caller-supplied (global channel range) instead of
 // tile-local. Scales 2, 3, 4 (4 staged, matching vice_upscale).

@@ -77,7 +77,7 @@ async function load(): Promise<ViceCore> {
   };
   const c = await mod.default();
   const abi: number = c._vice_abi_version();
-  if (abi !== 6) throw new Error(`WASM ABI mismatch: got ${abi}, want 6`);
+  if (abi !== 7) throw new Error(`WASM ABI mismatch: got ${abi}, want 7`);
   core = c;
   return c;
 }
@@ -253,6 +253,82 @@ export async function upscaleImage16(
     c._free(pin);
     c._free(pout);
   }
+}
+
+// 16-bit tiled entry (ABI v7). Mirrors upscaleTile: the caller supplies the
+// GLOBAL per-channel clamp range (in 16-bit sample units) so tiles stitch
+// bit-exactly against a whole-image run, and only the valid region is returned.
+/** Core-dependent body, exported so tiling can be tested without a browser. */
+export function tile16WithCore(
+  c: ViceCore,
+  samples: Uint16Array,
+  pw: number,
+  ph: number,
+  scale: Exclude<Scale, 8>,
+  ranges: Float64Array,
+  vx0: number,
+  vy0: number,
+  vx1: number,
+  vy1: number,
+  px0: number,
+  py0: number,
+  ch: 3 | 4,
+): { data: Uint16Array; validW: number; validH: number; residual: number } {
+  const outW = pw * scale;
+  const outH = ph * scale;
+  const pin = c._malloc(samples.length * 2);
+  const pout = c._malloc(outW * outH * ch * 2);
+  const prange = c._malloc(64);
+  if (!pin || !pout || !prange) {
+    if (pin) c._free(pin);
+    if (pout) c._free(pout);
+    if (prange) c._free(prange);
+    throw new Error("WASM out of memory while allocating 16-bit tile buffers");
+  }
+  try {
+    c.HEAPU16.set(samples, pin >> 1);
+    const view = new DataView(c.HEAPU8.buffer, prange, 64);
+    for (let i = 0; i < 8; i++) view.setFloat64(i * 8, ranges[i], true);
+    const rc: number = c._vice_upscale_ranged_u16(pin, pw, ph, ch, scale, pout, prange);
+    if (rc !== 0) throw new Error(`vice_upscale_ranged_u16 failed: ${rc}`);
+    const residual = c._vice_last_residual();
+    const validW = (vx1 - vx0) * scale;
+    const validH = (vy1 - vy0) * scale;
+    const out = new Uint16Array(validW * validH * ch);
+    const base = pout >> 1;
+    const sx = (vx0 - px0) * scale;
+    const rowSamples = validW * ch;
+    for (let y = vy0; y < vy1; y++) {
+      for (let dy = 0; dy < scale; dy++) {
+        const sy = (y - py0) * scale + dy;
+        const from = base + (sy * outW + sx) * ch;
+        out.set(c.HEAPU16.subarray(from, from + rowSamples), ((y - vy0) * scale + dy) * rowSamples);
+      }
+    }
+    return { data: out, validW, validH, residual };
+  } finally {
+    c._free(pin);
+    c._free(pout);
+    c._free(prange);
+  }
+}
+
+export async function upscaleTile16(
+  samples: Uint16Array,
+  pw: number,
+  ph: number,
+  scale: Exclude<Scale, 8>,
+  ranges: Float64Array,
+  vx0: number,
+  vy0: number,
+  vx1: number,
+  vy1: number,
+  px0: number,
+  py0: number,
+  ch: 3 | 4,
+): Promise<{ data: Uint16Array; validW: number; validH: number; residual: number }> {
+  const c = await load();
+  return tile16WithCore(c, samples, pw, ph, scale, ranges, vx0, vy0, vx1, vy1, px0, py0, ch);
 }
 
 /**

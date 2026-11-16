@@ -1,7 +1,13 @@
 // vice worker: decode is done on main thread (createImageBitmap); heavy math
 // runs here. Protocol: {type:"run", pixels, w, h, scale, id} → {type:"done", …},
 // or {type:"burst", frames, w, h, scale, id} for multi-frame fusion.
-import { upscaleBurst, upscaleImage, upscaleImage16, upscaleTile } from "../lib/engine";
+import {
+  upscaleBurst,
+  upscaleImage,
+  upscaleImage16,
+  upscaleTile,
+  upscaleTile16,
+} from "../lib/engine";
 import type { Scale } from "../features/studio/model";
 
 export type RunMsg = {
@@ -32,6 +38,24 @@ export type Run16Msg = {
   scale: Scale;
 };
 
+export type Tile16Msg = {
+  type: "tile16";
+  id: number;
+  tileId: number;
+  samples: Uint16Array;
+  pw: number;
+  ph: number;
+  ch: 3 | 4;
+  scale: Exclude<Scale, 8>;
+  ranges: Float64Array;
+  vx0: number;
+  vy0: number;
+  vx1: number;
+  vy1: number;
+  px0: number;
+  py0: number;
+};
+
 export type TileMsg = {
   type: "tile";
   id: number;
@@ -49,8 +73,47 @@ export type TileMsg = {
   py0: number;
 };
 
-self.onmessage = async (ev: MessageEvent<RunMsg | Run16Msg | BurstMsg | TileMsg>) => {
+self.onmessage = async (
+  ev: MessageEvent<RunMsg | Run16Msg | BurstMsg | TileMsg | Tile16Msg>,
+) => {
   const msg = ev.data;
+  if (msg.type === "tile16") {
+    try {
+      const r = await upscaleTile16(
+        msg.samples,
+        msg.pw,
+        msg.ph,
+        msg.scale,
+        msg.ranges,
+        msg.vx0,
+        msg.vy0,
+        msg.vx1,
+        msg.vy1,
+        msg.px0,
+        msg.py0,
+        msg.ch,
+      );
+      self.postMessage(
+        {
+          type: "tile16Done",
+          id: msg.id,
+          tileId: msg.tileId,
+          data: r.data,
+          validW: r.validW,
+          validH: r.validH,
+          vx0: msg.vx0,
+          vy0: msg.vy0,
+          vx1: msg.vx1,
+          vy1: msg.vy1,
+          residual: r.residual,
+        },
+        { transfer: [r.data.buffer] },
+      );
+    } catch (e) {
+      self.postMessage({ type: "error", id: msg.id, message: String(e) });
+    }
+    return;
+  }
   if (msg.type === "run16") {
     try {
       const r = await upscaleImage16(msg.samples, msg.w, msg.h, msg.ch, msg.scale);

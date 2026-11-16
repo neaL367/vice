@@ -36,6 +36,16 @@ export interface ViceCore {
     scale: number,
     outPtr: number,
   ) => number;
+  // ABI v7: tiled 16-bit reconstruction (clamp range in 16-bit sample units).
+  readonly _vice_upscale_ranged_u16: (
+    inPtr: number,
+    w: number,
+    h: number,
+    ch: number,
+    scale: number,
+    outPtr: number,
+    clampLoHiPtr: number,
+  ) => number;
   readonly _vice_upscale_progressive: (
     inPtr: number,
     w: number,

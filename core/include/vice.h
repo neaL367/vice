@@ -15,7 +15,7 @@ extern "C" {
  * thread at a time (workers use separate threads, never shared calls).
  */
 
-#define VICE_ABI_VERSION 6u  /* v6: adds the 16-bit path (vice_upscale_u16) */
+#define VICE_ABI_VERSION 7u  /* v7: adds ranged 16-bit (tiled) reconstruction */
 #define VICE_ITERS 4
 
 unsigned vice_abi_version(void);
@@ -69,6 +69,13 @@ int vice_upscale_dithered(const unsigned char* in, int w, int h, int ch, int sca
  * result scaled by k, bit for bit. Precision above 8 bits is therefore carried
  * by the quantiser and the target, not by re-tuning the engine. */
 int vice_upscale_u16(const uint16_t* in, int w, int h, int ch, int scale, uint16_t* out);
+
+/* ABI v7: tiled 16-bit reconstruction. Same contract as vice_upscale_ranged
+ * (scales 2, 3, 4; the per-channel clamp range is supplied by the caller so
+ * tiles stitch exactly), with 16-bit samples and 16-bit exact sums. The clamp
+ * range is in 16-bit sample units (0..65535), not the engine's internal levels. */
+int vice_upscale_ranged_u16(const uint16_t* in, int w, int h, int ch, int scale,
+                            uint16_t* out, const double* clamp_lo_hi);
 
 /* RMS forward residual ‖DHx−y‖ of the last vice_upscale* call, in levels
  * (shared by the 8-bit and 16-bit paths). */

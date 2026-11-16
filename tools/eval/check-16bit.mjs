@@ -20,8 +20,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WASM = path.join(HERE, "../../web/public/wasm/core.js");
 const core = await (await import(pathToFileURL(WASM).href)).default();
 
-if (core._vice_abi_version() !== 6) {
-  console.error("ABI mismatch: got " + core._vice_abi_version() + ", want 6");
+if (core._vice_abi_version() !== 7) {
+  console.error("ABI mismatch: got " + core._vice_abi_version() + ", want 7");
   process.exit(1);
 }
 

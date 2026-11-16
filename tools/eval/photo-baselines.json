@@ -6,338 +6,434 @@
   ],
   "cases": {
     "kodim01@2x": {
+      "kernels": null,
       "psnr": 25.911593425636656,
       "edgePsnr": 20.4280957748323,
       "ringing": 0.03593919118245447,
+      "ssim": 0.82318677873175,
       "residual": 6.689218487930197e-15,
       "sumError": 0
     },
     "kodim01@4x": {
+      "kernels": null,
       "psnr": 22.100117210591982,
       "edgePsnr": 18.055004207674855,
       "ringing": 0.633687235514287,
+      "ssim": 0.5512533106356111,
       "residual": 1.6430425565336254e-14,
       "sumError": 0
     },
     "kodim02@2x": {
+      "kernels": null,
       "psnr": 32.135912966461824,
       "edgePsnr": 25.07801821809004,
       "ringing": 0.01508129628499344,
+      "ssim": 0.8825037269432903,
       "residual": 7.15056748281067e-15,
       "sumError": 0
     },
     "kodim02@4x": {
+      "kernels": null,
       "psnr": 29.295607342100052,
       "edgePsnr": 22.761429538068434,
       "ringing": 0.14556504313150995,
+      "ssim": 0.7521129836240817,
       "residual": 1.8787333417878985e-14,
       "sumError": 0
     },
     "kodim03@2x": {
+      "kernels": null,
       "psnr": 33.20507152873089,
       "edgePsnr": 25.957710952579692,
       "ringing": 0.010862197875976557,
+      "ssim": 0.9332939737321239,
       "residual": 6.268726455663576e-15,
       "sumError": 0
     },
     "kodim03@4x": {
+      "kernels": null,
       "psnr": 29.727648729571087,
       "edgePsnr": 22.9561608144933,
       "ringing": 0.14849891408284607,
+      "ssim": 0.844709880208743,
       "residual": 1.5195765746162714e-14,
       "sumError": 0
     },
     "kodim04@2x": {
+      "kernels": null,
       "psnr": 27.274707222338847,
       "edgePsnr": 27.273234714393926,
       "ringing": 0.006258646647135418,
+      "ssim": 0.5012400530410553,
       "residual": 7.81032231643122e-15,
       "sumError": 0
     },
     "kodim04@4x": {
+      "kernels": null,
       "psnr": 25.77876369857052,
       "edgePsnr": 24.49203582618551,
       "ringing": 0.014719645182291666,
+      "ssim": 0.2994222450238125,
       "residual": 2.155763247234043e-14,
       "sumError": 0
     },
     "kodim05@2x": {
+      "kernels": null,
       "psnr": 26.81889413857065,
       "edgePsnr": 20.906922157677023,
       "ringing": 0.045698600769042946,
+      "ssim": 0.9004792192990417,
       "residual": 5.597502248664511e-15,
       "sumError": 0
     },
     "kodim05@4x": {
+      "kernels": null,
       "psnr": 22.188106901956722,
       "edgePsnr": 17.134202871440728,
       "ringing": 0.48807629140216235,
+      "ssim": 0.6739329083216895,
       "residual": 1.3023114049768896e-14,
       "sumError": 0
     },
     "kodim06@2x": {
+      "kernels": null,
       "psnr": 27.305693914929034,
       "edgePsnr": 21.22723527298963,
       "ringing": 0.015366032918294291,
+      "ssim": 0.8489107410837434,
       "residual": 7.484484088161985e-15,
       "sumError": 0
     },
     "kodim06@4x": {
+      "kernels": null,
       "psnr": 23.82647791210745,
       "edgePsnr": 18.267104681506435,
       "ringing": 0.3576864318847451,
+      "ssim": 0.6390258163853959,
       "residual": 2.0671640805063225e-14,
       "sumError": 0
     },
     "kodim07@2x": {
+      "kernels": null,
       "psnr": 33.08075096810604,
       "edgePsnr": 25.809620648163147,
       "ringing": 0.018695048014322903,
+      "ssim": 0.9627991418043248,
       "residual": 6.447513278592044e-15,
       "sumError": 0
     },
     "kodim07@4x": {
+      "kernels": null,
       "psnr": 27.663579629713087,
       "edgePsnr": 21.72669894700163,
       "ringing": 0.32292807261148015,
+      "ssim": 0.8605974739179522,
       "residual": 1.60746083300764e-14,
       "sumError": 0
     },
     "kodim08@2x": {
+      "kernels": null,
       "psnr": 23.67668884136623,
       "edgePsnr": 17.86177971809978,
       "ringing": 0.05868490854899098,
+      "ssim": 0.8367435461731269,
       "residual": 7.920523740783744e-15,
       "sumError": 0
     },
     "kodim08@4x": {
+      "kernels": null,
       "psnr": 19.804406554773493,
       "edgePsnr": 14.819798730323416,
       "ringing": 0.8557368240355993,
+      "ssim": 0.6061281254158888,
       "residual": 1.8920302930232648e-14,
       "sumError": 0
     },
     "kodim09@2x": {
+      "kernels": null,
       "psnr": 32.063395913957926,
       "edgePsnr": 24.562858512698206,
       "ringing": 0.013810760498046864,
+      "ssim": 0.9296860702593513,
       "residual": 7.504331685412962e-15,
       "sumError": 0
     },
     "kodim09@4x": {
+      "kernels": null,
       "psnr": 26.965838779663656,
       "edgePsnr": 19.897051200697,
       "ringing": 0.33610903422037014,
+      "ssim": 0.8225466173471436,
       "residual": 1.7231660418560146e-14,
       "sumError": 0
     },
     "kodim10@2x": {
+      "kernels": null,
       "psnr": 31.816593537547817,
       "edgePsnr": 23.89196512070105,
       "ringing": 0.014375918070475243,
+      "ssim": 0.9300586634541338,
       "residual": 7.096829853932713e-15,
       "sumError": 0
     },
     "kodim10@4x": {
+      "kernels": null,
       "psnr": 27.039779634609292,
       "edgePsnr": 20.05227774355835,
       "ringing": 0.33376358540852563,
+      "ssim": 0.8078262088041396,
       "residual": 1.6525254206248914e-14,
       "sumError": 0
     },
     "kodim11@2x": {
+      "kernels": null,
       "psnr": 28.925012991639484,
       "edgePsnr": 21.785111025152553,
       "ringing": 0.024690190633138046,
+      "ssim": 0.8767830972375826,
       "residual": 5.771966982449343e-15,
       "sumError": 0
     },
     "kodim11@4x": {
+      "kernels": null,
       "psnr": 25.3113174537078,
       "edgePsnr": 18.901440629761428,
       "ringing": 0.33043651835123244,
+      "ssim": 0.7042736037473273,
       "residual": 1.3157996986597788e-14,
       "sumError": 0
     },
     "kodim12@2x": {
+      "kernels": null,
       "psnr": 32.26275427647745,
       "edgePsnr": 24.852158843333164,
       "ringing": 0.014927866617838416,
+      "ssim": 0.9135175239662843,
       "residual": 9.862620065777703e-15,
       "sumError": 0
     },
     "kodim12@4x": {
+      "kernels": null,
       "psnr": 27.51879643937474,
       "edgePsnr": 20.765259000094062,
       "ringing": 0.36708475240073085,
+      "ssim": 0.7932808620185442,
       "residual": 2.411923854766551e-14,
       "sumError": 0
     },
     "kodim13@2x": {
+      "kernels": null,
       "psnr": 23.90680326394542,
       "edgePsnr": 17.99459559163544,
       "ringing": 0.018014088948567656,
+      "ssim": 0.8066697440091296,
       "residual": 6.51202038301589e-15,
       "sumError": 0
     },
     "kodim13@4x": {
+      "kernels": null,
       "psnr": 20.586883075345142,
       "edgePsnr": 15.356134868984777,
       "ringing": 0.3472538757324164,
+      "ssim": 0.5331238674810387,
       "residual": 1.608069362458322e-14,
       "sumError": 0
     },
     "kodim14@2x": {
+      "kernels": null,
       "psnr": 29.061297109096174,
       "edgePsnr": 22.806432151292757,
       "ringing": 0.02096113077799477,
+      "ssim": 0.8850370634439532,
       "residual": 6.326391677472811e-15,
       "sumError": 0
     },
     "kodim14@4x": {
+      "kernels": null,
       "psnr": 25.01175712780658,
       "edgePsnr": 18.95703672846346,
       "ringing": 0.2513450724283855,
+      "ssim": 0.6963112629351711,
       "residual": 1.4314344454264604e-14,
       "sumError": 0
     },
     "kodim15@2x": {
+      "kernels": null,
       "psnr": 32.079321341617344,
       "edgePsnr": 24.787610530650873,
       "ringing": 0.012343594868977894,
+      "ssim": 0.9218115721482877,
       "residual": 7.615373625043252e-15,
       "sumError": 0
     },
     "kodim15@4x": {
+      "kernels": null,
       "psnr": 28.234409038876933,
       "edgePsnr": 20.92573578476729,
       "ringing": 0.21883506520588725,
+      "ssim": 0.8221849358073344,
       "residual": 2.050726790029793e-14,
       "sumError": 0
     },
     "kodim16@2x": {
+      "kernels": null,
       "psnr": 30.460796825624726,
       "edgePsnr": 24.2729938686319,
       "ringing": 0.008312258402506496,
+      "ssim": 0.8689437369106585,
       "residual": 6.046013458453377e-15,
       "sumError": 0
     },
     "kodim16@4x": {
+      "kernels": null,
       "psnr": 27.773472051470144,
       "edgePsnr": 22.15636181429179,
       "ringing": 0.12116595713297564,
+      "ssim": 0.7171060948836719,
       "residual": 1.3569344862023214e-14,
       "sumError": 0
     },
     "kodim17@2x": {
+      "kernels": null,
       "psnr": 32.61967289044186,
       "edgePsnr": 24.50032370469803,
       "ringing": 0.01193042246500653,
+      "ssim": 0.945136230799573,
       "residual": 4.874468841818201e-15,
       "sumError": 0
     },
     "kodim17@4x": {
+      "kernels": null,
       "psnr": 27.907111393774755,
       "edgePsnr": 20.335198567997693,
       "ringing": 0.27924777475993173,
+      "ssim": 0.8376405493100166,
       "residual": 1.1427597778847039e-14,
       "sumError": 0
     },
     "kodim18@2x": {
+      "kernels": null,
       "psnr": 28.18655891874121,
       "edgePsnr": 21.19076137257226,
       "ringing": 0.012523752848307325,
+      "ssim": 0.8904360936381334,
       "residual": 4.901665955916135e-15,
       "sumError": 0
     },
     "kodim18@4x": {
+      "kernels": null,
       "psnr": 24.297117259032998,
       "edgePsnr": 17.97950985604292,
       "ringing": 0.17430608622233165,
+      "ssim": 0.6918444715799668,
       "residual": 1.1442233943572571e-14,
       "sumError": 0
     },
     "kodim19@2x": {
+      "kernels": null,
       "psnr": 28.408785205937967,
       "edgePsnr": 21.40923304897232,
       "ringing": 0.021115211486816454,
+      "ssim": 0.8863224775437475,
       "residual": 7.118150823862357e-15,
       "sumError": 0
     },
     "kodim19@4x": {
+      "kernels": null,
       "psnr": 23.885065155729247,
       "edgePsnr": 17.419752518766284,
       "ringing": 0.457510851542136,
+      "ssim": 0.7141907403860182,
       "residual": 1.6150314938835767e-14,
       "sumError": 0
     },
     "kodim20@2x": {
+      "kernels": null,
       "psnr": 30.02653943891747,
       "edgePsnr": 22.316050512294918,
       "ringing": 0.020337041219075504,
+      "ssim": 0.9271625489595411,
       "residual": 8.725658559812601e-15,
       "sumError": 0
     },
     "kodim20@4x": {
+      "kernels": null,
       "psnr": 26.52784308493434,
       "edgePsnr": 19.47880800215199,
       "ringing": 0.2729933191935197,
+      "ssim": 0.8327690280927743,
       "residual": 2.4740512001149992e-14,
       "sumError": 0
     },
     "kodim21@2x": {
+      "kernels": null,
       "psnr": 28.402848819745085,
       "edgePsnr": 21.608959063199723,
       "ringing": 0.01724028523763021,
+      "ssim": 0.9046059300942271,
       "residual": 6.5642425328006675e-15,
       "sumError": 0
     },
     "kodim21@4x": {
+      "kernels": null,
       "psnr": 24.576558470410532,
       "edgePsnr": 18.49074407664339,
       "ringing": 0.22774887084961107,
+      "ssim": 0.7609251079803626,
       "residual": 1.6172619218896817e-14,
       "sumError": 0
     },
     "kodim22@2x": {
+      "kernels": null,
       "psnr": 30.362481454608318,
       "edgePsnr": 23.3657626231427,
       "ringing": 0.015307902018229241,
+      "ssim": 0.8937651126120723,
       "residual": 6.676201637729659e-15,
       "sumError": 0
     },
     "kodim22@4x": {
+      "kernels": null,
       "psnr": 26.51659005261009,
       "edgePsnr": 20.16164896503813,
       "ringing": 0.22136113993326686,
+      "ssim": 0.7180394309526714,
       "residual": 1.7216393742895903e-14,
       "sumError": 0
     },
     "kodim23@2x": {
+      "kernels": null,
       "psnr": 27.272961673259616,
       "edgePsnr": 27.26959426520763,
       "ringing": 0.006375630696614583,
+      "ssim": 0.5006362533212302,
       "residual": 7.94281619861248e-15,
       "sumError": 0
     },
     "kodim23@4x": {
+      "kernels": null,
       "psnr": 25.782545319504454,
       "edgePsnr": 24.477866020915403,
       "ringing": 0.016003926595052082,
+      "ssim": 0.29905858743356956,
       "residual": 2.151881263079959e-14,
       "sumError": 0
     },
     "kodim24@2x": {
+      "kernels": null,
       "psnr": 27.02115919879894,
       "edgePsnr": 19.276144378728606,
       "ringing": 0.023279294331868473,
+      "ssim": 0.8924314176012373,
       "residual": 6.443150651912822e-15,
       "sumError": 0
     },
     "kodim24@4x": {
+      "kernels": null,
       "psnr": 23.47490511080801,
       "edgePsnr": 16.469478746282018,
       "ringing": 0.2883827997843375,
+      "ssim": 0.6994120584689346,
       "residual": 1.7414598124338707e-14,
       "sumError": 0
     }

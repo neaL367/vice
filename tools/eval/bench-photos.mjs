@@ -35,6 +35,10 @@ const CORPUS = path.join(HERE, "data/photos");
 const BASELINES = path.join(HERE, "photo-baselines.json");
 const TOLERANCE_DB = 0.05;
 const MAX_RINGING_GROWTH = 0.15;
+// Structural regression bar: 0.002 is far below anything visible, but sits
+// above run-to-run noise (the engine is deterministic, so this only catches
+// real changes).
+const MAX_SSIM_DROP = 0.002;
 
 const argv = process.argv.slice(2);
 const UPDATE = argv.includes("--update");
@@ -142,6 +146,53 @@ function ringing(out, truth, w, h) {
       else if (v < lo - 2) sum += lo - v;
     }
   return sum / (w * h);
+}
+
+// Structural similarity on luma, 8x8 uniform windows over the whole image,
+// computed from summed-area tables so the cost is linear in pixels. PSNR cannot
+// see the trade this engine keeps making (sharper edges, more ringing); SSIM
+// tracks local structure and contrast, so it makes that trade visible.
+function ssim(out, truth, w, h) {
+  const n = w * h;
+  const sat = (a) => {
+    const t = new Float64Array((w + 1) * (h + 1));
+    for (let y = 0; y < h; y++) {
+      let rowAcc = 0;
+      for (let x = 0; x < w; x++) {
+        rowAcc += a[y * w + x];
+        t[(y + 1) * (w + 1) + (x + 1)] = t[y * (w + 1) + (x + 1)] + rowAcc;
+      }
+    }
+    return t;
+  };
+  const rect = (t, x0, y0, x1, y1) =>
+    t[y1 * (w + 1) + x1] - t[y0 * (w + 1) + x1] - t[y1 * (w + 1) + x0] + t[y0 * (w + 1) + x0];
+
+  const a2 = new Float64Array(n), b2 = new Float64Array(n), ab = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    a2[i] = out[i] * out[i];
+    b2[i] = truth[i] * truth[i];
+    ab[i] = out[i] * truth[i];
+  }
+  const sa = sat(out), sb = sat(truth), sa2 = sat(a2), sb2 = sat(b2), sab = sat(ab);
+  const W = 8;
+  const C1 = (0.01 * 255) ** 2;
+  const C2 = (0.03 * 255) ** 2;
+  let total = 0, count = 0;
+  for (let y = 0; y + W <= h; y += W) {
+    for (let x = 0; x + W <= w; x += W) {
+      const x1 = x + W, y1 = y + W, m = W * W;
+      const muA = rect(sa, x, y, x1, y1) / m;
+      const muB = rect(sb, x, y, x1, y1) / m;
+      const varA = rect(sa2, x, y, x1, y1) / m - muA * muA;
+      const varB = rect(sb2, x, y, x1, y1) / m - muB * muB;
+      const cov = rect(sab, x, y, x1, y1) / m - muA * muB;
+      total += ((2 * muA * muB + C1) * (2 * cov + C2)) /
+        ((muA * muA + muB * muB + C1) * (varA + varB + C2));
+      count++;
+    }
+  }
+  return count ? total / count : NaN;
 }
 
 function boxDown(src, w, h, s, ch) {
@@ -256,7 +307,7 @@ function runKernel(radius, wf, bytes, lw, lh, s, ch) {
 const mod = await import(pathToFileURL(WASM).href);
 const core = await mod.default();
 const ABI = core._vice_abi_version();
-if (ABI !== 6) { console.error("WASM ABI mismatch: " + ABI + " (want 6)"); process.exit(1); }
+if (ABI !== 7) { console.error("WASM ABI mismatch: " + ABI + " (want 7)"); process.exit(1); }
 
 function upscale(bytes, lw, lh, ch, s) {
   const ow = lw * s, oh = lh * s;
@@ -319,6 +370,7 @@ for (const file of files) {
       psnr: psnr(y, truth),
       edgePsnr: band(y),
       ringing: ringing(y, truth, w, h),
+      ssim: ssim(y, truth, w, h),
       residual: r.residual,
       sumError: sumErr,
     };
@@ -327,7 +379,7 @@ for (const file of files) {
       const q = results[key];
       console.log("  " + key.padEnd(16) + " psnr " + (q.psnr === Infinity ? "inf" : q.psnr.toFixed(2)) +
         "  edge " + q.edgePsnr.toFixed(2) + "  ring " + q.ringing.toFixed(3) +
-        "  res " + q.residual.toExponential(1) + "  sumErr " + q.sumError);
+        "  ssim " + q.ssim.toFixed(4) + "  res " + q.residual.toExponential(1) + "  sumErr " + q.sumError);
     }
   }
 }
@@ -341,6 +393,7 @@ const summary = {
   psnr: mean((r) => r.psnr),
   edgePsnr: mean((r) => r.edgePsnr),
   ringing: mean((r) => r.ringing),
+  ssim: mean((r) => r.ssim),
 };
 if (BASELINES_MODE) {
   const byScale = {};
@@ -366,7 +419,7 @@ if (BASELINES_MODE) {
 const secs = ((Date.now() - t0) / 1000).toFixed(1);
 console.log("\ncorpus: " + files.length + " images, " + checked + " cases, scales " + SCALES.join("/") + "x, " + secs + "s");
 console.log("mean PSNR " + summary.psnr.toFixed(3) + " dB | edge " + summary.edgePsnr.toFixed(3) +
-  " dB | ringing " + summary.ringing.toFixed(3) + " levels/px");
+  " dB | ringing " + summary.ringing.toFixed(3) + " levels/px | SSIM " + summary.ssim.toFixed(4));
 
 if (UPDATE) {
   fs.writeFileSync(BASELINES, JSON.stringify({ tolerance: TOLERANCE_DB, scales: SCALES, cases: results }, null, 2) + "\n");
@@ -385,10 +438,12 @@ for (const [key, got] of Object.entries(results)) {
   if (!want) { console.log("NEW  " + key); continue; }
   const dP = got.psnr - want.psnr;
   const dR = got.ringing - want.ringing;
-  const fail = dP < -TOLERANCE_DB || dR > MAX_RINGING_GROWTH || got.sumError !== 0;
+  const dS = want.ssim === undefined ? 0 : got.ssim - want.ssim;
+  const fail =
+    dP < -TOLERANCE_DB || dR > MAX_RINGING_GROWTH || got.sumError !== 0 || dS < -MAX_SSIM_DROP;
   if (fail) {
     failures++;
-    console.log("FAIL " + key + "  dPSNR " + dP.toFixed(3) +
+    console.log("FAIL " + key + "  dPSNR " + dP.toFixed(3) + "  dSSIM " + dS.toFixed(4) +
       "  dRing " + dR.toFixed(3) + "  sumErr " + got.sumError);
   }
 }
