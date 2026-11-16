@@ -77,7 +77,26 @@ async function load(): Promise<ViceCore> {
   };
   const c = await mod.default();
   const abi: number = c._vice_abi_version();
-  if (abi !== 10) throw new Error(`WASM ABI mismatch: got ${abi}, want 10`);
+  if (abi !== 10) {
+    // A tab left open across a deploy can end up with an old bundle (cached
+    // chunk) talking to a newer wasm. Reloading rebuilds the page from one
+    // deploy, so try that once; if we have already reloaded and still mismatch,
+    // say so plainly instead of looping.
+    if (typeof window !== "undefined") {
+      const KEY = "vice:abi-reload";
+      if (!sessionStorage.getItem(KEY)) {
+        sessionStorage.setItem(KEY, String(abi));
+        void navigator.serviceWorker?.getRegistration?.().then((r) => r?.update());
+        window.location.reload();
+        // The navigation is in flight; nothing downstream should run.
+        return new Promise<ViceCore>(() => {});
+      }
+      sessionStorage.removeItem(KEY);
+    }
+    throw new Error(
+      `Vice was updated in the background (wasm ABI ${abi}, this tab expects 10). Reload the page — a hard reload clears a stale service worker.`,
+    );
+  }
   core = c;
   return c;
 }

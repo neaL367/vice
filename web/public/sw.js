@@ -6,8 +6,8 @@
 // cache fallback only serves reloads that truly fail (offline/dev restart).
 // Version the cache name to roll forward; old caches are purged on activate,
 // which also heals clients stuck on a previous version's entries.
-const CACHE = "vice-v3";
-const PRECACHE = ["/","/wasm/core.js","/wasm/core.wasm","/favicon.ico","/icon.svg","/_next/static/chunks/0cz1d0mv5g_q7.js","/_next/static/chunks/0nvuj4iddxb8s.js","/_next/static/chunks/0p_w__bs2_j30.js","/_next/static/chunks/1_m9ank_46n-5.js","/_next/static/chunks/1tq6ppe__m8m-.js","/_next/static/chunks/21jmab2xql1m7.js","/_next/static/chunks/3cfn99dbrcvvp.js","/_next/static/chunks/3zmzpwu5e1_8h.js","/_next/static/chunks/turbopack-0pmm4w96pv8cl.js","/_next/static/chunks/turbopack-3-ry682tkyiqk.js","/_next/static/chunks/turbopack-worker-1hrsqshz0gfey.js#params=%5B%5B%22%2F_next%2Fstatic%2Fchunks%2Fturbopack-3-ry682tkyiqk.js%22%2C%22%2F_next%2Fstatic%2Fchunks%2Fturbopack-0pmm4w96pv8cl.js%22%2C%22%2F_next%2Fstatic%2Fchunks%2F1_m9ank_46n-5.js%22%5D%2C%22%22%2C%22%2F_next%2F%22%2Cnull%2Cnull%5D"];
+const CACHE = "vice-v4";
+const PRECACHE = ["/","/wasm/core.js","/wasm/core.wasm","/favicon.ico","/icon.svg","/_next/static/chunks/0cz1d0mv5g_q7.js","/_next/static/chunks/0p_w__bs2_j30.js","/_next/static/chunks/1hp6sgeiyy00m.js","/_next/static/chunks/1tq6ppe__m8m-.js","/_next/static/chunks/21jmab2xql1m7.js","/_next/static/chunks/2mj19rcc66iwa.js","/_next/static/chunks/3cfn99dbrcvvp.js","/_next/static/chunks/41yhwvx2qsmm-.js","/_next/static/chunks/turbopack-17apqn8455-o-.js","/_next/static/chunks/turbopack-3-ry682tkyiqk.js","/_next/static/chunks/turbopack-worker-1hrsqshz0gfey.js#params=%5B%5B%22%2F_next%2Fstatic%2Fchunks%2Fturbopack-3-ry682tkyiqk.js%22%2C%22%2F_next%2Fstatic%2Fchunks%2Fturbopack-17apqn8455-o-.js%22%2C%22%2F_next%2Fstatic%2Fchunks%2F41yhwvx2qsmm-.js%22%5D%2C%22%22%2C%22%2F_next%2F%22%2Cnull%2Cnull%5D"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
