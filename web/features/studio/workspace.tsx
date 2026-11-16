@@ -5,7 +5,8 @@ import { Controls } from "./controls";
 import { Dropzone } from "./dropzone";
 import { ImageStage } from "./image-stage";
 import { hasAlpha, type ExportFormat, type PreciseResult, type Scale, type StudioImage } from "./model";
-import { encodePrecisePng, preciseExportName } from "../../lib/precise";
+import { encodePrecisePng, lookupPreciseSource, preciseExportName } from "../../lib/precise";
+import { verifyBlockSums, verifyBlockSums16 } from "../../lib/verify";
 import { epsFromIso, lookupIso } from "../../lib/exif";
 import { decodeFile, useStudioJob } from "./use-studio-job";
 import { useView } from "./use-view";
@@ -255,6 +256,7 @@ function ActiveWorkspace({
   noiseOn,
   setNoiseOn,
 }: {
+  // verification runs on this workspace's own result, so it resets with the key
   input: StudioImage;
   job: Exclude<ReturnType<typeof useStudioJob>["job"], { kind: "idle" }>;
   scale: Scale;
@@ -275,6 +277,34 @@ function ActiveWorkspace({
   const working = job.kind === "working";
   const framesN = job.frames?.length ?? 1;
   const [viewMode, setViewMode] = useState<"split" | "diff">("split");
+  const [verifyText, setVerifyText] = useState<string | null>(null);
+
+  // The guarantee, measured on the result the user is looking at. Noise-mode
+  // results are expected to fail it (that path waives it), so the readout is
+  // descriptive rather than a pass/fail claim.
+  function runVerify() {
+    if (job.kind !== "done") return;
+    const preciseSrc = job.precise ? lookupPreciseSource(input.data) : undefined;
+    if (job.precise && preciseSrc) {
+      const r = verifyBlockSums16(
+        { data: job.precise.samples, w: job.precise.w, h: job.precise.h },
+        { data: preciseSrc.samples, w: preciseSrc.w, h: preciseSrc.h, ch: preciseSrc.ch },
+        job.scale,
+      );
+      setVerifyText(
+        r.exact
+          ? `exact · ${r.blocks.toLocaleString()} blocks`
+          : `${r.off.toLocaleString()}/${r.blocks.toLocaleString()} off · max ${r.maxDelta.toFixed(1)}`,
+      );
+      return;
+    }
+    const r = verifyBlockSums(job.output, input, job.scale, 4);
+    setVerifyText(
+      r.exact
+        ? `exact · ${r.blocks.toLocaleString()} blocks`
+        : `${r.off.toLocaleString()}/${r.blocks.toLocaleString()} off · max ${r.maxDelta.toFixed(2)}`,
+    );
+  }
   const {
     attachBox,
     measure,
@@ -536,6 +566,8 @@ function ActiveWorkspace({
           onDownload={() => {
             if (job.kind === "done") download(job.output, job.name, job.scale, job.precise);
           }}
+          onVerify={job.kind === "done" ? runVerify : undefined}
+          verifyText={verifyText}
           onPickFiles={onPickFiles}
         />
       </div>

@@ -56,5 +56,10 @@ test("noise tolerance tiles on an image larger than one tile", async ({ page }) 
     return { w: c.width, h: c.height };
   });
   expect(dims).toEqual({ w: 1400, h: 1000 });
+
+  // Verify must surface the waiver rather than pretending: this path does not
+  // pin block sums, and the readout says by how much.
+  await page.getByRole("button", { name: "Verify block sums" }).click();
+  await expect(page.getByText(/\d+\/[\d,]+ off · max/)).toBeVisible({ timeout: 30_000 });
   expect(errors).toEqual([]);
 });

@@ -25,6 +25,8 @@ export function Controls({
   onUpscale,
   onCancel,
   onDownload,
+  onVerify,
+  verifyText,
   onPickFiles,
 }: {
   scale: Scale;
@@ -49,6 +51,8 @@ export function Controls({
   onUpscale: () => void;
   onCancel?: () => void;
   onDownload: () => void;
+  onVerify?: () => void;
+  verifyText?: string | null;
   onPickFiles: (fs: File[]) => void;
 }) {
   return (
@@ -106,6 +110,14 @@ export function Controls({
           <span>{inDims}</span>
           <span aria-hidden="true" className="text-[#3a3632]">→</span>
           <span className="font-medium text-[#f5f4f0]">{outDims}</span>
+          {verifyText && (
+            <span
+              className="rounded-full bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10.5px] tracking-wide text-[#a8a29e]"
+              title="Result of the last block-sum verification"
+            >
+              {verifyText}
+            </span>
+          )}
           {noisy && (
             <span
               className="rounded-full bg-[#2a1512] px-1.5 py-0.5 text-[10.5px] font-medium tracking-wide text-[#ff9d94]"
@@ -127,6 +139,16 @@ export function Controls({
         <div className="mx-1 hidden h-6 w-px bg-[#2a2724] sm:block" aria-hidden="true" />
 
         <div className="flex items-center gap-1.5">
+          {onVerify && (
+            <button
+              onClick={onVerify}
+              aria-label="Verify block sums"
+              title="Check every output block against its source sample: the range guarantee, measured on this result."
+              className="vx-pop inline-flex min-h-[36px] items-center rounded-full border border-[#2a2724] bg-[#221f1c] px-3.5 text-[12.5px] font-medium text-[#a8a29e] hover:text-[#f5f4f0] active:scale-[0.98]"
+            >
+              Verify
+            </button>
+          )}
           {working ? (
             <div className="flex items-center gap-1.5">
               <span className="inline-flex min-h-[36px] items-center gap-2 rounded-full border border-[#2a2724] bg-[#221f1c] px-4 text-[13px] font-medium text-[#f5f4f0]">

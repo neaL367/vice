@@ -626,3 +626,18 @@ test("burst fuses multiple frames", async ({ page }) => {
   expect(dims).toEqual({ w: 128, h: 128 });
   expect(errors).toEqual([]);
 });
+test("verify shows the range guarantee holding on a default-path result", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("/");
+  const photo = path.resolve(__dirname, "../../tools/eval/data/photos/kodim23.png");
+  await page.locator('input[type="file"]').first().setInputFiles(photo);
+  await page.getByRole("button", { name: "Upscale" }).click();
+  await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90_000 });
+
+  await page.getByRole("button", { name: "Verify block sums" }).click();
+  // Every block must average to its source sample: the headline claim, measured
+  // on the pixels the user is looking at.
+  await expect(page.getByText(/^exact · [\d,]+ blocks$/)).toBeVisible({ timeout: 20_000 });
+  expect(errors).toEqual([]);
+});
