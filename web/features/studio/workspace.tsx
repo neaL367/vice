@@ -23,8 +23,10 @@ export function Workspace() {
   const { job, openImage, openBurst, reset, upscale, cancel } = useStudioJob();
   const [scale, setScale] = useState<Scale>(2);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("png");
-  // Opt-in noise tolerance. Auto-armed at ISO 800+, never silently: the result
-  // is badged and the range guarantee is waived on that path.
+  // Opt-in noise tolerance. Deliberately NOT auto-armed: the ISO -> eps constant
+  // is not calibrated against real camera files yet, so turning the mode on
+  // automatically could cost fidelity on a clean frame. One click arms it, and
+  // the dock states the eps it will use.
   const [noiseIso, setNoiseIso] = useState<number | null>(null);
   const [noiseOn, setNoiseOn] = useState(false);
 
@@ -37,9 +39,8 @@ export function Workspace() {
       setNoiseOn(false);
       return;
     }
-    const iso = lookupIso(noiseSourceData)?.iso ?? null;
-    setNoiseIso(iso);
-    setNoiseOn((iso ?? 0) >= 800);
+    setNoiseIso(lookupIso(noiseSourceData)?.iso ?? null);
+    setNoiseOn(false);
   }, [noiseSourceData]);
   // Replace-path failures (dock picker, header picker, drop, paste) must
   // never fail silent — a dead "nothing happens" is worse than an error.

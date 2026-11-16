@@ -1,6 +1,7 @@
 "use client";
 
 import type { ExportFormat, Scale } from "./model";
+import { epsFromIso } from "../../lib/exif";
 
 // One bottom dock: scale · dims · upscale · download · new image.
 // Dark card, hairline border, single primary action.
@@ -90,7 +91,7 @@ export function Controls({
           <button
             onClick={() => setNoiseOn(!noiseOn)}
             aria-pressed={noiseOn}
-            title={`EXIF ISO ${noiseIso}: arm the noise-tolerant path. Block sums are waived, so the result does not downscale back to the input.`}
+            title={`EXIF ISO ${noiseIso}: arm the noise-tolerant path (eps ${epsFromIso(noiseIso).toFixed(2)}). Block sums are waived, so the result does not downscale back to the input.`}
             className={`vx-pop min-h-[32px] rounded-full px-3 text-[12.5px] font-medium ${
               noiseOn
                 ? "bg-[#2a1512] text-[#ff9d94] ring-1 ring-[#5a2b27] ring-inset"

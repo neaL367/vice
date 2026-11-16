@@ -65,7 +65,10 @@ box projection) → integer-exact block quantization.
   which is why the mode only arms from ISO 800. A signal-dependent form
   (`vice_upscale_noisy_shot`, ε(y) = k·√(a·y+b)) is implemented and gated but
   not the shipped default: it measures +0.260/+0.487 dB against a per-image
-  tuned constant, i.e. robustness across ISO rather than a higher ceiling. Results carry a "sums waived" badge because this
+  tuned constant, i.e. robustness across ISO rather than a higher ceiling.
+  The studio never arms the mode by itself — with the constant still
+  uncalibrated, an automatic switch could cost fidelity on a clean frame — and
+  the dock states the ε it would apply before you turn it on. Results carry a "sums waived" badge because this
   path deliberately does not downscale back to its input.
 - **Burst fusion.** Multi-frame sub-pixel registration with confidence gating,
   reconstructing a high-resolution frame from up to 8 low-light/burst captures.
