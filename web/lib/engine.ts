@@ -197,6 +197,65 @@ export async function upscaleImage(
 }
 
 /**
+ * 16-bit upscale (ABI v6). Samples are full-range u16 with ch = 1 | 3 | 4, and
+ * every s×s output block sums to s² × the source sample at 16-bit granularity.
+ *
+ * Whole-image only: there is no ranged (tiled) or burst 16-bit export yet, so a
+ * source whose peak working set exceeds the ceiling is refused with guidance
+ * rather than silently dropped to the 8-bit path, which would discard the low
+ * byte this path exists to preserve.
+ */
+export interface UpscaleResult16 {
+  data: Uint16Array;
+  w: number;
+  h: number;
+  residual: number;
+  ms: number;
+}
+
+export async function upscaleImage16(
+  input: Uint16Array,
+  w: number,
+  h: number,
+  ch: 1 | 3 | 4,
+  scale: Scale,
+): Promise<UpscaleResult16> {
+  const c = await load();
+  if (input.length !== w * h * ch) throw new Error("16-bit sample count mismatch");
+  if (scale === 8 && !fitsEightX(w, h))
+    throw new Error(
+      `8× needs an input ≤${EIGHT_X_MAX_SIDE}px on the long side (this one is ${Math.max(w, h)}px).`,
+    );
+  const peak = estimatePeakBytes(w, h, scale);
+  if (peak > PEAK_CAP_BYTES)
+    throw new Error(
+      `16-bit at ${scale}× needs ≈${Math.round(peak / 1048576)}MB for this image. Use a smaller image or ${scale > 2 ? "2×" : "8-bit"}.`,
+    );
+  const t0 = performance.now();
+  const ow = w * scale;
+  const oh = h * scale;
+  const pin = c._malloc(input.length * 2);
+  const pout = c._malloc(ow * oh * ch * 2);
+  if (!pin || !pout) {
+    if (pin) c._free(pin);
+    if (pout) c._free(pout);
+    throw new Error("WASM out of memory while allocating 16-bit buffers");
+  }
+  try {
+    c.HEAPU16.set(input, pin >> 1);
+    const rc: number = c._vice_upscale_u16(pin, w, h, ch, scale, pout);
+    if (rc !== 0) throw new Error(`vice_upscale_u16 failed: ${rc}`);
+    const residual: number = c._vice_last_residual();
+    const base = pout >> 1;
+    const data = Uint16Array.from(c.HEAPU16.subarray(base, base + ow * oh * ch));
+    return { data, w: ow, h: oh, residual, ms: performance.now() - t0 };
+  } finally {
+    c._free(pin);
+    c._free(pout);
+  }
+}
+
+/**
  * Burst fusion: n same-size RGBA frames through vice_upscale_burst with
  * NULL shifts (registration + gating in-core). Frame 0 is the reference.
  * Synchronous in-core — progress stays indeterminate (elapsed timer shows).

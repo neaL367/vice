@@ -11,6 +11,7 @@
     "golden": "node tools/eval/run-golden.mjs",
     "bench:photos": "node tools/eval/bench-photos.mjs",
     "bench:photos:update": "node tools/eval/bench-photos.mjs --update --verbose",
-    "check:16bit": "node tools/eval/check-16bit.mjs"
+    "check:16bit": "node tools/eval/check-16bit.mjs",
+    "check:png16": "bun tools/eval/check-png16.mjs"
   }
 }

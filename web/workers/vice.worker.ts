@@ -1,7 +1,7 @@
 // vice worker: decode is done on main thread (createImageBitmap); heavy math
 // runs here. Protocol: {type:"run", pixels, w, h, scale, id} → {type:"done", …},
 // or {type:"burst", frames, w, h, scale, id} for multi-frame fusion.
-import { upscaleBurst, upscaleImage, upscaleTile } from "../lib/engine";
+import { upscaleBurst, upscaleImage, upscaleImage16, upscaleTile } from "../lib/engine";
 import type { Scale } from "../features/studio/model";
 
 export type RunMsg = {
@@ -22,6 +22,16 @@ export type BurstMsg = {
   scale: Scale;
 };
 
+export type Run16Msg = {
+  type: "run16";
+  id: number;
+  samples: Uint16Array;
+  w: number;
+  h: number;
+  ch: 1 | 3 | 4;
+  scale: Scale;
+};
+
 export type TileMsg = {
   type: "tile";
   id: number;
@@ -39,8 +49,20 @@ export type TileMsg = {
   py0: number;
 };
 
-self.onmessage = async (ev: MessageEvent<RunMsg | BurstMsg | TileMsg>) => {
+self.onmessage = async (ev: MessageEvent<RunMsg | Run16Msg | BurstMsg | TileMsg>) => {
   const msg = ev.data;
+  if (msg.type === "run16") {
+    try {
+      const r = await upscaleImage16(msg.samples, msg.w, msg.h, msg.ch, msg.scale);
+      self.postMessage(
+        { type: "done16", id: msg.id, data: r.data, w: r.w, h: r.h, residual: r.residual, ms: r.ms },
+        { transfer: [r.data.buffer] },
+      );
+    } catch (e) {
+      self.postMessage({ type: "error", id: msg.id, message: String(e) });
+    }
+    return;
+  }
   if (msg.type === "tile") {
     try {
       const r = await upscaleTile(

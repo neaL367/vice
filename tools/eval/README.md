@@ -155,6 +155,22 @@ least +1 dB over the 8-bit path. Current numbers: 62.29 dB vs 56.32 dB
 (+5.98), sums exact, residual 1.0e-14. It also checks the ABI version, so it
 fails loudly if the WASM and the JS layer drift apart.
 
+## Web 16-bit data path
+
+```sh
+bun tools/eval/check-png16.mjs
+```
+
+Exercises the modules the studio uses for 16-bit sources without external
+tools: `encodePng16` → `decodePng` → `vice_upscale_u16` → `encodePrecisePng` →
+`decodePng`, asserting exact 16-bit block sums, a residual under 1e-5, byte-
+exact re-encoding and a correctly sized RGBA preview. It runs under `bun`
+because the web modules use extensionless TS imports.
+
+The decoder was separately cross-checked against ffmpeg's `rgb48le` output on a
+real 16-bit PNG: 0 mismatches over 1,179,648 samples. That check needs an
+encoder binary, so it is not part of this script.
+
 ## File Layout
 
 ```
@@ -163,7 +179,8 @@ tools/eval/
 ├── baselines.json        # Stored constraint baselines
 ├── bench-photos.mjs      # Fidelity bench (PSNR / edge / ringing) on real photos
 ├── photo-baselines.json  # Per-case fidelity baselines
-├── check-16bit.mjs       # 16-bit path gate (depth, exact sums, residual)
+├── check-16bit.mjs       # 16-bit engine gate (depth, exact sums, residual)
+├── check-png16.mjs       # web 16-bit data path (codec ⇄ engine ⇄ codec)
 ├── data/photos/          # Kodak corpus (gitignored)
 └── README.md             # This file
 ```

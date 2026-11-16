@@ -1,0 +1,78 @@
+// The web studio's 16-bit precision path: file in, samples through, file out.
+//
+// Canvas getImageData is 8-bit RGBA, so a 16-bit source loses its low byte in
+// the normal decode path. This module keeps the samples at full depth for the
+// engine and for export; the on-screen preview is derived by rounding to 8 bits
+// (display only, never fed back into the reconstruction).
+//
+// No React, no DOM beyond File/Blob: everything here is unit-testable.
+
+import { decodePng, encodePng16, peekPngHeader, type PngChannels } from "./png";
+
+export interface PreciseSource {
+  name: string;
+  w: number;
+  h: number;
+  ch: PngChannels;
+  /** Full-range 0..65535, interleaved. */
+  samples: Uint16Array;
+}
+
+/** Returns null when the file is not a 16-bit PNG (caller falls back to canvas). */
+export async function readPrecisePng(file: File): Promise<PreciseSource | null> {
+  const head = new Uint8Array(await file.slice(0, 40).arrayBuffer());
+  const hdr = peekPngHeader(head);
+  if (!hdr || hdr.bitDepth !== 16) return null;
+  const img = await decodePng(await file.arrayBuffer());
+  if (img.bitDepth !== 16) return null;
+  return { name: file.name, w: img.w, h: img.h, ch: img.ch, samples: img.data as Uint16Array };
+}
+
+const to8 = (v: number): number => (v * 255 + 32767) / 65535 | 0;
+
+/** 8-bit RGBA preview for the studio viewport. Display only. */
+export function toDisplayRgba(src: {
+  samples: Uint16Array;
+  w: number;
+  h: number;
+  ch: PngChannels;
+}): Uint8ClampedArray<ArrayBuffer> {
+  const { samples, w, h, ch } = src;
+  const n = w * h;
+  const out = new Uint8ClampedArray(n * 4);
+  for (let i = 0; i < n; i++) {
+    if (ch === 1) {
+      const g = to8(samples[i]);
+      out[i * 4] = g;
+      out[i * 4 + 1] = g;
+      out[i * 4 + 2] = g;
+      out[i * 4 + 3] = 255;
+    } else if (ch === 3) {
+      out[i * 4] = to8(samples[i * 3]);
+      out[i * 4 + 1] = to8(samples[i * 3 + 1]);
+      out[i * 4 + 2] = to8(samples[i * 3 + 2]);
+      out[i * 4 + 3] = 255;
+    } else {
+      out[i * 4] = to8(samples[i * 4]);
+      out[i * 4 + 1] = to8(samples[i * 4 + 1]);
+      out[i * 4 + 2] = to8(samples[i * 4 + 2]);
+      out[i * 4 + 3] = to8(samples[i * 4 + 3]);
+    }
+  }
+  return out as Uint8ClampedArray<ArrayBuffer>;
+}
+
+/** Encode the reconstruction back to a 16-bit PNG at its native channel count. */
+export async function encodePrecisePng(
+  samples: Uint16Array,
+  w: number,
+  h: number,
+  ch: PngChannels,
+): Promise<Uint8Array> {
+  return encodePng16(w, h, ch, samples);
+}
+
+export function preciseExportName(name: string, scale: number): string {
+  const stem = name.replace(/\.[^.]+$/, "") || "image";
+  return stem + "-" + scale + "x-16bit.png";
+}
