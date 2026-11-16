@@ -27,7 +27,16 @@ export interface ExifIso {
   eps: number;
 }
 
-/** sigma ≈ 0.9 * sqrt(ISO/100) levels; eps is the half-sigma the engine wants. */
+/**
+ * sigma ≈ 0.9 * sqrt(ISO/100) levels; eps is the half-sigma the engine wants.
+ *
+ * The 0.9 is NOT calibrated against real camera files — it is a plausibility
+ * argument. tools/eval/calibrate-iso.mjs measures the real relationship from a
+ * folder of ISO-tagged photos and prints the constant to use; its --selftest
+ * first quantifies the estimator's own bias (JPEG blocking reads +23% high).
+ * Treat over-declaration as the risk to avoid: it costs ~0.19 dB on a clean
+ * image, so the UI only auto-arms at ISO 800 and always shows the toggle.
+ */
 export function epsFromIso(iso: number): number {
   if (!Number.isFinite(iso) || iso <= 0) return 0;
   const sigma = 0.9 * Math.sqrt(iso / 100);
