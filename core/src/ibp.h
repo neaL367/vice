@@ -21,7 +21,15 @@ struct IbpResult {
 // Synthetic outcome 2026-10-12 (vice_tests H6 gates): SURVIVES — flat 2
 // passes (saves 2), step 7 passes +18.06 dB (47.62→65.68), texture −0.03 dB
 // within the −0.05 program tolerance, forced-4 bit-identical to fixed-4.
-// Photo-scale (Kodak) confirmation still required before product wiring.
+// PHOTO-SCALE RESULT 2026-11 (24 Kodak images, 2x, shipped defaults): KILLED.
+// Mean PSNR +0.019 dB (29.262 -> 29.281), SSIM +0.0007 (0.8609 -> 0.8616), and
+// the policy ran to its 8-pass ceiling on every image (mean 8.0, max 8) — so on
+// real photographs it does not save passes, it doubles them (the product path
+// runs 4) for a gain inside the noise. The synthetic gains it earned (+18 dB on
+// a step) came from content with no texture to confuse the stall test; photos
+// never reach the stall. Not wired, and not worth a photo-specific policy: this
+// is the same "unobservable from the image" family as H11/H13.
+// Reproduce: .scratch/probe/h689.mjs (experimental wasm, vice_exp_auto).
 struct AutoIters {
   int min_iters = 2;
   int max_iters = 8;
@@ -47,7 +55,12 @@ IbpResult reconstruct_ibp_auto(const std::vector<double>& lr, int lw, int lh, in
 // H8 gates): SURVIVES — flat RGBA 8 vs 16 passes byte-identical; step
 // budgets [7,7,7,2] (flat alpha stops early; gain evidence at float level
 // in H6: +18 dB); texture +0.01, chroma −0.01 within −0.05; chroma budgets
-// [8,2,8] (flat-zero green stops early). Photo-scale pending.
+// [8,2,8] (flat-zero green stops early).
+// PHOTO-SCALE RESULT 2026-11: KILLED with H6 (its budgets are H6's policy per
+// channel). The +0.019 dB measured at 2x is H8's own result; per-channel
+// budgets only redistribute the same 8-pass ceiling. Channel asymmetry does
+// exist (flat channels stop at 2) but on photographs no channel is flat enough
+// often enough to matter.
 struct AutoImageResult {
   double residual = -1.0;
   int iters_used[4] = {0, 0, 0, 0};

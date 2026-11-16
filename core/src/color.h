@@ -49,10 +49,18 @@ void ycocg_to_rgb(double y, double co, double cg, double* r, double* g, double* 
 // must be transparent); K3 exact sums + residual < 1e-5. The hypothesis
 // predicts linear WINS where gamma-averaging errs (texture/zoneplate);
 // a mere tie keeps H9 alive as refactoring, a loss kills it. Product stays
-// gamma until H9 survives photo-scale (which also re-baselines every gate).
+// gamma: H9 did NOT survive photo-scale (see the verdict below).
 // Synthetic outcome 2026-10-12 (vice_tests H9 gates): SURVIVES — texture
 // +0.16 dB (30.92→31.08) in the predicted direction, zoneplate +0.01,
-// constants byte-identical, sums exact. Photo-scale pending.
+// constants byte-identical, sums exact.
+//
+// PHOTO-SCALE RESULT 2026-11 (24 Kodak images, shipped defaults): KILLED.
+// Against the shipped gamma path, linear light measures -0.204 dB at 2x and
+// -0.069 dB at 4x with the same 4 passes, and still loses at 16 passes
+// (-0.060 / +0.003) for 4x the compute. The synthetic win (+0.16 dB on a texture
+// pattern) came from a constructed case where gamma averaging is provably wrong;
+// on real photographs the clamp and descriptor trajectories against linear
+// space cost more than the physics gains. Reproduce: .scratch/probe/h9.mjs.
 double linear_upscale(const unsigned char* in, int w, int h, int ch, int scale,
                       unsigned char* out, int iters);
 
