@@ -1,0 +1,64 @@
+// Memory model guard: the web engine refuses jobs by a hand-written byte
+// estimate (web/lib/engine.ts estimatePeakBytes) rather than by measurement.
+// When that estimate is optimistic the refusal never fires and the WASM heap
+// grows past what the tab can carry — the exact OOM the ceiling exists to
+// prevent. This probe measures the real heap growth of each supported lane and
+// fails when the shipped estimate under-counts it.
+//
+// Run: node tools/wasm/mem-check.mjs
+import createCore from "../../web/public/wasm/core.js";
+
+// Imported, not mirrored: the point is to test the SHIPPED model against
+// measurement, so the constants must move with the engine.
+import { EIGHT_X_MAX_SIDE, estimatePeakBytes as EST } from "../../web/lib/engine.ts";
+const PEAK_CAP_BYTES = 768 * 1024 * 1024;
+
+// Cases the studio must be able to serve, sized at and below each lane's limit.
+const CASES = [
+  { label: "tiled 2x", w: 512, h: 512, ch: 4, scale: 2 },
+  { label: "tiled 4x", w: 512, h: 512, ch: 4, scale: 4 },
+  { label: "whole 4x", w: 384, h: 384, ch: 4, scale: 4 },
+  { label: "8x max side", w: EIGHT_X_MAX_SIDE, h: EIGHT_X_MAX_SIDE, ch: 4, scale: 8 },
+  { label: "8x gray", w: EIGHT_X_MAX_SIDE, h: EIGHT_X_MAX_SIDE, ch: 1, scale: 8 },
+];
+
+let failed = 0;
+for (const { label, w, h, ch, scale } of CASES) {
+  const core = await createCore(); // fresh instance: growth is attributable
+  const px = new Uint8Array(w * h * ch).map((_, i) => (i * 37) & 255);
+  const pin = core._malloc(px.length);
+  core.HEAPU8.set(px, pin);
+  const pout = core._malloc(w * scale * h * scale * ch);
+  const before = core.HEAPU8.length;
+  const rc =
+    scale === 8
+      ? core._vice_upscale_progressive(pin, w, h, ch, scale, pout)
+      : core._vice_upscale(pin, w, h, ch, scale, pout);
+  const peak = core.HEAPU8.length;
+  core._free(pin);
+  core._free(pout);
+  if (rc !== 0) {
+    console.error(`  ${label}: engine rc=${rc}`);
+    failed++;
+    continue;
+  }
+  const grown = peak - before;
+  const est = EST(w, h, scale);
+  // The estimate must not under-count the measured growth. Over-counting is
+  // safe (it refuses early); under-counting is what lets an OOM through.
+  const ok = est >= grown;
+  const admission = est <= PEAK_CAP_BYTES ? "admitted" : "refused";
+  console.log(
+    `  ${label} ${w}x${h} ch${ch} ${scale}x: measured ${(grown / 1048576).toFixed(0)}MB, ` +
+      `estimate ${(est / 1048576).toFixed(0)}MB (${admission}) ${ok ? "ok" : "UNDER-COUNTS"}`,
+  );
+  if (!ok) failed++;
+}
+if (failed > 0) {
+  console.error(
+    `MEMORY FAIL: ${failed} case(s) where estimatePeakBytes under-counts real heap growth — ` +
+      "the PEAK_CAP_BYTES refusal will admit jobs that OOM.",
+  );
+  process.exit(1);
+}
+console.log("MEMORY MODEL PASS");
