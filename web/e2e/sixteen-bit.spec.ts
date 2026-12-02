@@ -98,3 +98,49 @@ test("16-bit source wider than a tile reconstructs through the tiled lane", asyn
 
   expect(errors).toEqual([]);
 });
+// 16-bit grayscale has its own path: the ranged (tiled) 16-bit entry takes
+// RGB/RGBA only, so a gray source must stay whole-image even when it is wider
+// than a tile, and must still keep full sample depth. Nothing covered it.
+test("16-bit grayscale stays whole-image and keeps its depth", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+
+  // Wider than TILE (512) on purpose: the tiled branch is skipped for ch=1.
+  const w = 600;
+  const h = 40;
+  const ch = 1 as const;
+  const samples = new Uint16Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const base = (x / (w - 1)) * 65535;
+      const fine = 200 * Math.sin(x * 0.8) * Math.cos(y * 0.5);
+      samples[y * w + x] = Math.max(0, Math.min(65535, Math.round(base + fine)));
+    }
+  const fixture = path.join(os.tmpdir(), "vice-16bit-gray.png");
+  fs.writeFileSync(fixture, await encodePng16(w, h, ch, samples));
+
+  await page.goto("/");
+  await page.locator('input[type="file"]').first().setInputFiles(fixture);
+  await page.getByRole("button", { name: "Upscale" }).click();
+  await expect(page.getByText("16-bit", { exact: true })).toBeVisible({ timeout: 120_000 });
+
+  const dims = await page.evaluate(() => {
+    const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement | null;
+    if (!c) throw new Error("output canvas missing");
+    return { w: c.width, h: c.height };
+  });
+  expect(dims).toEqual({ w: w * 2, h: h * 2 });
+
+  // The download must stay 16-bit AND single-channel: a gray source that
+  // silently became RGB/RGBA would still pass the badge check above.
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: /Download PNG/i }).click();
+  const download = await downloadPromise;
+  const bytes = fs.readFileSync((await download.path())!);
+  expect(bytes[24]).toBe(16); // bit depth
+  expect(bytes[25]).toBe(0); // colour type 0 = grayscale
+
+  await page.getByRole("button", { name: "Verify block sums" }).click();
+  await expect(page.getByText(/exact · [\d,]+ blocks/)).toBeVisible({ timeout: 60_000 });
+  expect(errors).toEqual([]);
+});

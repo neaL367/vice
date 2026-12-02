@@ -591,6 +591,67 @@ test("burst fuses multiple frames", async ({ page }) => {
   expect(dims).toEqual({ w: 128, h: 128 });
   expect(errors).toEqual([]);
 });
+// Burst fusion at 4x was never exercised end to end: the burst suite only ran
+// the 2x default. 4x is also where estimateBurstPeakBytes refuses large
+// frames, so this pins the boundary that admits a small burst.
+test("burst fuses at 4x", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("/");
+  await expect(page.getByText("Upscale your image")).toBeVisible();
+
+  // 48x48 with a grey block: enough 2D structure for registration to grip,
+  // small enough that 4x stays inside the burst memory ceiling.
+  const W = 48;
+  const H = 48;
+  const base = (x: number, y: number) =>
+    x >= 16 && x < 32 && y >= 16 && y < 32 ? 128 : x < 24 ? 0 : 255;
+  const shifted = (dx: number, dy: number) =>
+    makeBmp({
+      width: W,
+      height: H,
+      value: (x, y) => {
+        const sx = Math.min(W - 1, Math.max(0, x - dx));
+        const sy = Math.min(H - 1, Math.max(0, y - dy));
+        const x0 = Math.floor(sx);
+        const y0 = Math.floor(sy);
+        const fx = sx - x0;
+        const fy = sy - y0;
+        const v = (xx: number, yy: number) =>
+          base(Math.min(W - 1, xx), Math.min(H - 1, yy));
+        return Math.round(
+          v(x0, y0) * (1 - fx) * (1 - fy) +
+            v(x0 + 1, y0) * fx * (1 - fy) +
+            v(x0, y0 + 1) * (1 - fx) * fy +
+            v(x0 + 1, y0 + 1) * fx * fy,
+        );
+      },
+    });
+  const files = [
+    [0, 0],
+    [0.5, 0],
+    [0, 0.5],
+  ].map(([dx, dy], i) => ({
+    name: `b${i}.bmp`,
+    mimeType: "image/bmp",
+    buffer: shifted(dx, dy),
+  }));
+  await page.locator('input[type="file"]').first().setInputFiles(files);
+
+  await page.getByRole("button", { name: "4×", exact: true }).click();
+  await page.getByRole("button", { name: "Upscale" }).click();
+  await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 120000 });
+  await expect(page.getByText("fused 3", { exact: false })).toBeVisible();
+
+  const dims = await page.evaluate(() => {
+    const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement | null;
+    if (!c) throw new Error("output canvas missing");
+    return { w: c.width, h: c.height };
+  });
+  expect(dims).toEqual({ w: W * 4, h: H * 4 });
+  expect(errors).toEqual([]);
+});
+
 test("burst refuses 3x and falls back to 2x instead of failing the job", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));

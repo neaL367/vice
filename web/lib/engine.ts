@@ -17,7 +17,7 @@ export interface UpscaleResult {
 // 8× grows ~1.3GB whether the image is RGBA or grayscale.
 //
 // Refuse with guidance instead of OOMing the worker tab. 768MB cap.
-const PEAK_CAP_BYTES = 768 * 1024 * 1024;
+export const PEAK_CAP_BYTES = 768 * 1024 * 1024;
 
 // Float64 planes alive at peak, expressed per HR pixel and measured on the
 // committed WASM build (tools/wasm/mem-check.mjs re-measures these):
@@ -81,19 +81,31 @@ export function maxTilingLanes(scale: number, cap: number = PEAK_CAP_BYTES): num
   return Math.max(1, Math.min(8, Math.floor(cap / oneTilePeakBytes(scale))));
 }
 
-/** Peak of a tiled run at the concurrency the engine would actually use. */
-export function tiledPeakBytes(scale: number): number {
-  return maxTilingLanes(scale) * oneTilePeakBytes(scale);
+/** Tiles this geometry needs, given the studio's halo-overlapped grid. */
+export function tileCount(w: number, h: number): number {
+  return Math.ceil(w / TILE) * Math.ceil(h / TILE);
+}
+
+/**
+ * Peak of a tiled run for THIS image at the concurrency it would actually get.
+ *
+ * Capped by the tile count as well as by the memory model: a 700x520 image only
+ * has four tiles, so it can never run eight workers, and charging it for eight
+ * would make tiling look far more expensive than it is.
+ */
+export function tiledPeakBytes(w: number, h: number, scale: number): number {
+  return Math.min(tileCount(w, h), maxTilingLanes(scale)) * oneTilePeakBytes(scale);
 }
 
 export function needsTiling(w: number, h: number, scale: number): boolean {
   if (scale === 8) return false;
-  // Larger than one tile: the whole-image lane would have to hold the entire
-  // HR plane, so splitting is the cheaper shape regardless of the cap.
-  if (w > TILE || h > TILE) return true;
-  // Fits one tile: tile only when the bounded tiled run is genuinely cheaper
-  // than the whole-image one. Both sides are measured at this point.
-  return tiledPeakBytes(scale) < estimatePeakBytes(w, h, scale);
+  const whole = estimatePeakBytes(w, h, scale);
+  const tiled = tiledPeakBytes(w, h, scale);
+  // Tiling exists to make inputs tractable, not to split everything: tile when
+  // the whole-image run will not fit the ceiling, or when splitting genuinely
+  // costs less. Otherwise the whole-image lane is strictly better — same result,
+  // one copy of the work, no seam.
+  return whole > PEAK_CAP_BYTES || tiled < whole;
 }
 
 // Burst core layers ~6 float64 HR planes (x, shifted, up, back, corr, nd)
