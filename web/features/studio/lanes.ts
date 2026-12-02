@@ -1,0 +1,369 @@
+// Dispatch lanes: how one upscale job reaches the workers and comes back.
+//
+// Three lanes, one per execution shape:
+//   - runTiled8 / runTiled16: inputs too large for the whole-image ceiling are
+//     split into overlapping tiles and scheduled across the pool
+//   - runSingle: bursts, 8x, 16-bit grayscale, small inputs, noisy runs
+//
+// They live outside the hook because they are plain async functions over a
+// worker pool and a progress callback — nothing in them is React. Keeping them
+// here leaves use-studio-job.ts to own job state and the worker lifecycle.
+
+import type { Scale, StudioImage } from "./model";
+import { HALO, TILE } from "../../lib/engine";
+import type { PreciseSource } from "../../lib/precise";
+import {
+  channelRanges8,
+  channelRanges16,
+  TileRun,
+  type TileReply,
+} from "../../lib/tile-runner";
+
+export interface WorkerDone {
+  type: "done";
+  id: number;
+  data: Uint8ClampedArray<ArrayBuffer>;
+  w: number;
+  h: number;
+  residual: number;
+  ms: number;
+}
+
+export interface WorkerDone16 {
+  type: "done16";
+  id: number;
+  data: Uint16Array;
+  w: number;
+  h: number;
+  residual: number;
+  ms: number;
+}
+
+/** Worker factory: the pool owns spawning, the lanes only need replacements. */
+export type SpawnWorker = () => Worker;
+
+/** What a tiled lane needs from the hook that owns the pool and job state. */
+export interface LaneContext {
+  workersRef: { current: Worker[] };
+  rejectRef: { current: ((e: Error) => void) | null };
+  setProgress: (done: number, total: number) => void;
+  spawnWorker: SpawnWorker;
+}
+
+interface TileJob8 {
+  tileId: number;
+  pixels: Uint8ClampedArray<ArrayBuffer>;
+  pw: number;
+  ph: number;
+  vx0: number;
+  vy0: number;
+  vx1: number;
+  vy1: number;
+  px0: number;
+  py0: number;
+}
+
+export async function runTiled8(
+  ctx: LaneContext,
+  input: StudioImage,
+  scale: Exclude<Scale, 8>,
+  id: number,
+  noisyEps: number,
+): Promise<WorkerDone> {
+  const t0 = performance.now();
+  const w = input.w;
+  const h = input.h;
+  const ow = w * scale;
+  const oh = h * scale;
+  const ranges = channelRanges8(input.data, 4);
+
+  const jobs: TileJob8[] = [];
+  let tileId = 0;
+  for (let vy0 = 0; vy0 < h; vy0 += TILE) {
+    for (let vx0 = 0; vx0 < w; vx0 += TILE) {
+      const vx1 = Math.min(w, vx0 + TILE);
+      const vy1 = Math.min(h, vy0 + TILE);
+      const px0 = Math.max(0, vx0 - HALO);
+      const py0 = Math.max(0, vy0 - HALO);
+      const px1 = Math.min(w, vx1 + HALO);
+      const py1 = Math.min(h, vy1 + HALO);
+      const pw = px1 - px0;
+      const ph = py1 - py0;
+      // Copy the padded tile out and hand the copy to the worker: the source
+      // buffer stays intact for replace/re-run, and the transfer is zero-copy.
+      const pixels = new Uint8ClampedArray(pw * ph * 4);
+      for (let y = 0; y < ph; y++) {
+        const from = ((py0 + y) * w + px0) * 4;
+        pixels.set(input.data.subarray(from, from + pw * 4), y * pw * 4);
+      }
+      jobs.push({ tileId: tileId++, pixels, pw, ph, vx0, vy0, vx1, vy1, px0, py0 });
+    }
+  }
+
+  const out = new Uint8ClampedArray(ow * oh * 4);
+  let residual = 0;
+  const run = new TileRun<TileJob8>({
+    id,
+    jobs,
+    lanes: Math.min(ctx.workersRef.current.length, 8),
+    workerAt: (lane) => ctx.workersRef.current[lane],
+    replaceWorker: (_lane, dead) => {
+      const fresh = ctx.spawnWorker();
+      const idx = ctx.workersRef.current.indexOf(dead);
+      if (idx >= 0) ctx.workersRef.current[idx] = fresh;
+      return fresh;
+    },
+    adapter: {
+      post: (worker, job, attempt, runId) =>
+        worker.postMessage(
+          {
+            type: "tile",
+            id: runId,
+            tileId: job.tileId,
+            pixels: attempt === 0 ? job.pixels : new Uint8ClampedArray(job.pixels),
+            pw: job.pw,
+            ph: job.ph,
+            scale,
+            ranges,
+            vx0: job.vx0,
+            vy0: job.vy0,
+            vx1: job.vx1,
+            vy1: job.vy1,
+            px0: job.px0,
+            py0: job.py0,
+            eps: noisyEps > 0 ? noisyEps : undefined,
+          },
+          { transfer: [attempt === 0 ? job.pixels.buffer : new Uint8ClampedArray(job.pixels).buffer] },
+        ),
+      parse: (msg) => {
+        const m = msg as { type?: string; id?: number } & Partial<TileReply>;
+        if (m.id !== id || m.type !== "tileDone") return null;
+        return m as TileReply;
+      },
+    },
+    onRegisterReject: (reject) => {
+      ctx.rejectRef.current = reject;
+    },
+    onProgress: (done, total) =>
+      ctx.setProgress(done, total),
+    onReply: (reply) => {
+      const validW = reply.validW;
+      const len = validW * 4;
+      for (let y = 0; y < reply.validH; y++) {
+        const dst = ((reply.vy0 * scale + y) * ow + reply.vx0 * scale) * 4;
+        out.set(reply.data.subarray(y * len, y * len + len) as Uint8ClampedArray, dst);
+      }
+      residual = Math.max(residual, reply.residual);
+    },
+  });
+  await run.run();
+  ctx.rejectRef.current = null;
+  return { type: "done", id, data: out as Uint8ClampedArray<ArrayBuffer>, w: ow, h: oh, residual, ms: performance.now() - t0 };
+}
+
+export interface TileJob16 {
+  tileId: number;
+  samples: Uint16Array;
+  pw: number;
+  ph: number;
+  vx0: number;
+  vy0: number;
+  vx1: number;
+  vy1: number;
+  px0: number;
+  py0: number;
+  ranges: Float64Array;
+}
+
+export async function runTiled16(
+  ctx: LaneContext,
+  precise: PreciseSource,
+  input: StudioImage,
+  scale: Exclude<Scale, 8>,
+  id: number,
+): Promise<WorkerDone16> {
+  const t0 = performance.now();
+  const w = input.w;
+  const h = input.h;
+  const ow = w * scale;
+  const oh = h * scale;
+  // Caller only routes RGB/RGBA here (the ranged 16-bit entry has no gray form).
+  const ch = precise.ch as 3 | 4;
+  const ranges = channelRanges16(precise.samples, ch);
+
+  const jobs: TileJob16[] = [];
+  let tileId = 0;
+  for (let vy0 = 0; vy0 < h; vy0 += TILE) {
+    for (let vx0 = 0; vx0 < w; vx0 += TILE) {
+      const vx1 = Math.min(w, vx0 + TILE);
+      const vy1 = Math.min(h, vy0 + TILE);
+      const px0 = Math.max(0, vx0 - HALO);
+      const py0 = Math.max(0, vy0 - HALO);
+      const px1 = Math.min(w, vx1 + HALO);
+      const py1 = Math.min(h, vy1 + HALO);
+      const pw = px1 - px0;
+      const ph = py1 - py0;
+      const samples = new Uint16Array(pw * ph * ch);
+      for (let y = 0; y < ph; y++) {
+        const from = ((py0 + y) * w + px0) * ch;
+        samples.set(precise.samples.subarray(from, from + pw * ch), y * pw * ch);
+      }
+      jobs.push({ tileId: tileId++, samples, pw, ph, vx0, vy0, vx1, vy1, px0, py0, ranges });
+    }
+  }
+
+  const out = new Uint16Array(ow * oh * ch);
+  let residual = 0;
+  const run = new TileRun<TileJob16>({
+    id,
+    jobs,
+    lanes: Math.min(ctx.workersRef.current.length, 8),
+    workerAt: (lane) => ctx.workersRef.current[lane % ctx.workersRef.current.length],
+    replaceWorker: (_lane, dead) => {
+      const fresh = ctx.spawnWorker();
+      const idx = ctx.workersRef.current.indexOf(dead);
+      if (idx >= 0) ctx.workersRef.current[idx] = fresh;
+      return fresh;
+    },
+    adapter: {
+      post: (worker, job, attempt, runId) => {
+        const samples = attempt === 0 ? job.samples : new Uint16Array(job.samples);
+        worker.postMessage(
+          {
+            type: "tile16",
+            id: runId,
+            tileId: job.tileId,
+            samples,
+            pw: job.pw,
+            ph: job.ph,
+            ch,
+            scale,
+            ranges: job.ranges,
+            vx0: job.vx0,
+            vy0: job.vy0,
+            vx1: job.vx1,
+            vy1: job.vy1,
+            px0: job.px0,
+            py0: job.py0,
+          },
+          { transfer: [samples.buffer] },
+        );
+      },
+      parse: (msg) => {
+        const m = msg as { type?: string; id?: number } & Partial<TileReply>;
+        if (m.id !== id || m.type !== "tile16Done") return null;
+        return m as TileReply;
+      },
+    },
+    onRegisterReject: (reject) => {
+      ctx.rejectRef.current = reject;
+    },
+    onProgress: (done, total) =>
+      ctx.setProgress(done, total),
+    onReply: (reply) => {
+      const row = reply.validW * ch;
+      for (let y = 0; y < reply.validH; y++) {
+        out.set(
+          reply.data.subarray(y * row, y * row + row) as Uint16Array,
+          ((reply.vy0 * scale + y) * ow + reply.vx0 * scale) * ch,
+        );
+      }
+      residual = Math.max(residual, reply.residual);
+    },
+  });
+  await run.run();
+  ctx.rejectRef.current = null;
+  return {
+    type: "done16",
+    id,
+    data: out,
+    w: ow,
+    h: oh,
+    residual,
+    ms: performance.now() - t0,
+  };
+}
+
+/** Whole-image dispatch: burst, 8x, small 8-bit, and 16-bit sources. */
+export async function runSingle(
+  ctx: LaneContext,
+  input: StudioImage,
+  scale: Scale,
+  id: number,
+  frames: StudioImage[] | null,
+  precise: PreciseSource | undefined,
+  noisyEps: number,
+): Promise<WorkerDone | WorkerDone16> {
+  const worker = ctx.workersRef.current[0];
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      worker.removeEventListener("message", onMsg);
+      worker.removeEventListener("error", onErr);
+      clearTimeout(timer);
+      ctx.rejectRef.current = null;
+    };
+    const onMsg = (ev: MessageEvent) => {
+      if (settled) return;
+      const m = ev.data;
+      if (m.id !== id) return;
+      if (m.type === "progress") {
+        ctx.setProgress(m.done, m.total);
+        return;
+      }
+      settled = true;
+      cleanup();
+      if (m.type === "error") reject(new Error(m.message));
+      else resolve(m as WorkerDone | WorkerDone16);
+    };
+    const onErr = (ev: ErrorEvent) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(ev.message || "Worker error during upscale"));
+    };
+    worker.addEventListener("message", onMsg);
+    worker.addEventListener("error", onErr);
+    ctx.rejectRef.current = reject;
+    // No partial progress flows from this path, so a wedged worker is otherwise
+    // indistinguishable from a long legitimate run. Budget by output size and
+    // (for bursts) per-frame fusion work; expiry rejects instead of hanging.
+    const inPixels = input.w * input.h;
+    const outPixels = inPixels * scale * scale;
+    const budgetMs = 30_000 + ((outPixels + 2 * inPixels * (frames?.length ?? 1)) / 1000) * 12;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("This run exceeded its compute budget — try a smaller output or fewer burst frames."));
+    }, budgetMs);
+
+    if (frames && frames.length > 1) {
+      const copies = frames.map((fr) => new Uint8ClampedArray(fr.data));
+      worker.postMessage(
+        { type: "burst", id, frames: copies, w: input.w, h: input.h, scale },
+        { transfer: copies.map((c) => c.buffer) },
+      );
+    } else if (precise) {
+      // Copy before transferring: the registry must survive a re-run at another
+      // scale, and postMessage would detach the original buffer.
+      const copy = new Uint16Array(precise.samples);
+      worker.postMessage(
+        { type: "run16", id, samples: copy, w: input.w, h: input.h, ch: precise.ch, scale },
+        { transfer: [copy.buffer] },
+      );
+    } else if (noisyEps > 0) {
+      const copy = new Uint8ClampedArray(input.data);
+      worker.postMessage(
+        { type: "runNoisy", id, pixels: copy, w: input.w, h: input.h, scale, eps: noisyEps },
+        { transfer: [copy.buffer] },
+      );
+    } else {
+      const copy = new Uint8ClampedArray(input.data);
+      worker.postMessage(
+        { type: "run", id, pixels: copy, w: input.w, h: input.h, scale },
+        { transfer: [copy.buffer] },
+      );
+    }
+  });
+}

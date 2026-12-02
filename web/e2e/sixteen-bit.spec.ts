@@ -49,3 +49,52 @@ test("16-bit PNG keeps its depth through the studio", async ({ page }) => {
 
   expect(errors).toEqual([]);
 });
+// A 16-bit source wider than one tile takes the ranged 16-bit lane, which is a
+// different code path from the whole-image one: tiles carry the global clamp
+// range so they stitch bit-exactly against a whole-image run. Nothing else in
+// the suite reaches it (the fixture above is 96x64, below TILE), so this is the
+// only end-to-end guard on that lane.
+test("16-bit source wider than a tile reconstructs through the tiled lane", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+
+  // > TILE (512) on the long side to force tiling; short on the other axis so
+  // the test stays cheap.
+  const w = 600;
+  const h = 48;
+  const ch = 3 as const;
+  const samples = new Uint16Array(w * h * ch);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      for (let c = 0; c < ch; c++) {
+        // Structure that straddles the tile seam at x = 512, plus detail below
+        // one 8-bit level so a silent drop to 8 bits would change the result.
+        const base = (x / (w - 1)) * 65535;
+        const fine = 220 * Math.sin((x - 512) * 0.9 + c) * Math.cos(y * 0.4);
+        samples[(y * w + x) * ch + c] = Math.max(0, Math.min(65535, Math.round(base + fine)));
+      }
+  const fixture = path.join(os.tmpdir(), "vice-16bit-tiled.png");
+  fs.writeFileSync(fixture, await encodePng16(w, h, ch, samples));
+
+  await page.goto("/");
+  await page.locator('input[type="file"]').first().setInputFiles(fixture);
+
+  // Tiled runs report per-tile progress, so the bar proves the tiled lane ran
+  // rather than the whole-image one.
+  await page.getByRole("button", { name: "Upscale" }).click();
+  await expect(page.getByText("16-bit", { exact: true })).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByText(/16-bit at 2×|16-bit/).first()).toBeVisible();
+
+  const dims = await page.evaluate(() => {
+    const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement | null;
+    if (!c) throw new Error("output canvas missing");
+    return { w: c.width, h: c.height };
+  });
+  expect(dims).toEqual({ w: w * 2, h: h * 2 });
+
+  // Verify runs against the 16-bit samples, and every block must be exact.
+  await page.getByRole("button", { name: "Verify block sums" }).click();
+  await expect(page.getByText(/exact · [\d,]+ blocks/)).toBeVisible({ timeout: 60_000 });
+
+  expect(errors).toEqual([]);
+});

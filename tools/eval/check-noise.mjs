@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { epsFromIso, parseExifIso } from "../../web/lib/exif.ts";
+import { psnr, toY } from "./lib/metrics.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
@@ -73,17 +74,6 @@ function readPNG(file) {
   return { w, h, ch, data: out };
 }
 
-const toY = (d, ch) => {
-  const n = d.length / ch, y = new Float64Array(n);
-  if (ch === 1) { for (let i = 0; i < n; i++) y[i] = d[i]; return y; }
-  for (let i = 0; i < n; i++) y[i] = 0.299 * d[i * ch] + 0.587 * d[i * ch + 1] + 0.114 * d[i * ch + 2];
-  return y;
-};
-const psnr = (a, b) => {
-  let se = 0;
-  for (let i = 0; i < a.length; i++) { const d = a[i] - b[i]; se += d * d; }
-  return se === 0 ? Infinity : 10 * Math.log10(65025 / (se / a.length));
-};
 function addNoise(d, sigma, seed) {
   let st = seed >>> 0;
   const rnd = () => { st = (st * 1664525 + 1013904223) >>> 0; return st / 4294967296; };

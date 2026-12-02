@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import path from "node:path";
+import { makeBmp } from "./fixtures/bmp";
 
 // Full pipeline: upload → input visible → upscale → result visible.
 test("studio shows input and produces output", async ({ page }) => {
@@ -398,33 +399,11 @@ test("8x upscale works on small inputs", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("Upscale your image")).toBeVisible();
 
-  // 64×64 24-bit BMP step (left black, right white), built inline.
-  const W = 64;
-  const H = 64;
-  const row = W * 3;
-  const px = Buffer.alloc(row * H);
-  for (let y = 0; y < H; y++)
-    for (let x = 0; x < W; x++) {
-      const v = x < W / 2 ? 0 : 255;
-      // BMP is bottom-up BGR.
-      const o = (H - 1 - y) * row + x * 3;
-      px[o] = v;
-      px[o + 1] = v;
-      px[o + 2] = v;
-    }
-  const head = Buffer.alloc(54);
-  head.write("BM", 0);
-  head.writeUInt32LE(54 + px.length, 2);
-  head.writeUInt32LE(54, 10);
-  head.writeUInt32LE(40, 14);
-  head.writeInt32LE(W, 18);
-  head.writeInt32LE(H, 22);
-  head.writeUInt16LE(1, 26);
-  head.writeUInt16LE(24, 28);
+  const buffer = makeBmp({ width: 64, height: 64, value: (x) => (x < 32 ? 0 : 255) });
   await page.locator('input[type="file"]').first().setInputFiles({
     name: "tiny.bmp",
     mimeType: "image/bmp",
-    buffer: Buffer.concat([head, px]),
+    buffer,
   });
 
   await page.getByRole("button", { name: "8×", exact: true }).click();
@@ -457,34 +436,12 @@ test("8x disables on large inputs", async ({ page }) => {
 test("8x cap reflects the measured memory ceiling", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("Upscale your image")).toBeVisible();
-  // Past EIGHT_X_MAX_SIDE (384). Width chosen so a 24-bit BMP row is already
-  // 4-byte aligned (388*3 = 1164); BMP rows are padded, and an unaligned row
-  // makes the decoder reject the file before the cap is ever consulted.
-  const W = 388;
-  const H = 24;
-  const row = W * 3;
-  const px = Buffer.alloc(row * H);
-  for (let y = 0; y < H; y++)
-    for (let x = 0; x < W; x++) {
-      const v = x < W / 2 ? 0 : 255;
-      const o = (H - 1 - y) * row + x * 3;
-      px[o] = v;
-      px[o + 1] = v;
-      px[o + 2] = v;
-    }
-  const head = Buffer.alloc(54);
-  head.write("BM", 0);
-  head.writeUInt32LE(54 + px.length, 2);
-  head.writeUInt32LE(54, 10);
-  head.writeUInt32LE(40, 14);
-  head.writeInt32LE(W, 18);
-  head.writeInt32LE(H, 22);
-  head.writeUInt16LE(1, 26);
-  head.writeUInt16LE(24, 28);
+  // One pixel past EIGHT_X_MAX_SIDE (384). makeBmp handles row padding.
+  const buffer = makeBmp({ width: 385, height: 24, value: (x) => (x < 192 ? 0 : 255) });
   await page.locator('input[type="file"]').first().setInputFiles({
     name: "edge.bmp",
     mimeType: "image/bmp",
-    buffer: Buffer.concat([head, px]),
+    buffer,
   });
   await expect(page.getByRole("button", { name: "8×", exact: true })).toBeDisabled();
   await expect(page.getByText(/8× needs an input ≤384px/)).toBeVisible();
@@ -521,31 +478,11 @@ test("large input upscales through tiles", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("Upscale your image")).toBeVisible();
 
-  const W = 1600;
-  const H = 1600;
-  const row = W * 3;
-  const px = Buffer.alloc(row * H);
-  for (let y = 0; y < H; y++)
-    for (let x = 0; x < W; x++) {
-      const v = x < W / 2 ? 0 : 255;
-      const o = (H - 1 - y) * row + x * 3;
-      px[o] = v;
-      px[o + 1] = v;
-      px[o + 2] = v;
-    }
-  const head = Buffer.alloc(54);
-  head.write("BM", 0);
-  head.writeUInt32LE(54 + px.length, 2);
-  head.writeUInt32LE(54, 10);
-  head.writeUInt32LE(40, 14);
-  head.writeInt32LE(W, 18);
-  head.writeInt32LE(H, 22);
-  head.writeUInt16LE(1, 26);
-  head.writeUInt16LE(24, 28);
+  const buffer = makeBmp({ width: 1600, height: 1600, value: (x) => (x < 800 ? 0 : 255) });
   await page.locator('input[type="file"]').first().setInputFiles({
     name: "large.bmp",
     mimeType: "image/bmp",
-    buffer: Buffer.concat([head, px]),
+    buffer,
   });
 
   await page.getByRole("button", { name: "Upscale" }).click();
@@ -607,11 +544,13 @@ test("burst fuses multiple frames", async ({ page }) => {
     for (let x = 0; x < W; x++)
       base[y * W + x] = x < 32 ? 0 : 255;
   for (let y = 16; y < 48; y++) for (let x = 16; x < 48; x++) base[y * W + x] = 128;
-  const shifted = (dx: number, dy: number) => {
-    const row = W * 3;
-    const px = Buffer.alloc(row * H);
-    for (let y = 0; y < H; y++)
-      for (let x = 0; x < W; x++) {
+  // Each frame is the base image translated by a subpixel offset; makeBmp owns
+  // the container so this only has to express the shift.
+  const shifted = (dx: number, dy: number) =>
+    makeBmp({
+      width: W,
+      height: H,
+      value: (x, y) => {
         const sx = Math.min(W - 1, Math.max(0, x - dx));
         const sy = Math.min(H - 1, Math.max(0, y - dy));
         const x0 = Math.floor(sx);
@@ -619,28 +558,14 @@ test("burst fuses multiple frames", async ({ page }) => {
         const fx = sx - x0;
         const fy = sy - y0;
         const v = (xx: number, yy: number) => base[yy * W + xx];
-        const val = Math.round(
+        return Math.round(
           v(x0, y0) * (1 - fx) * (1 - fy) +
             v(Math.min(W - 1, x0 + 1), y0) * fx * (1 - fy) +
             v(x0, Math.min(H - 1, y0 + 1)) * (1 - fx) * fy +
             v(Math.min(W - 1, x0 + 1), Math.min(H - 1, y0 + 1)) * fx * fy,
         );
-        const o = (H - 1 - y) * row + x * 3;
-        px[o] = val;
-        px[o + 1] = val;
-        px[o + 2] = val;
-      }
-    const head = Buffer.alloc(54);
-    head.write("BM", 0);
-    head.writeUInt32LE(54 + px.length, 2);
-    head.writeUInt32LE(54, 10);
-    head.writeUInt32LE(40, 14);
-    head.writeInt32LE(W, 18);
-    head.writeInt32LE(H, 22);
-    head.writeUInt16LE(1, 26);
-    head.writeUInt16LE(24, 28);
-    return Buffer.concat([head, px]);
-  };
+      },
+    });
   const files = [
     [0, 0],
     [0.5, 0],
@@ -676,28 +601,12 @@ test("burst refuses 3x and falls back to 2x instead of failing the job", async (
   // engine, not about fusion quality.
   const W = 32;
   const H = 32;
-  const bmp = (flip: boolean) => {
-    const row = W * 3;
-    const px = Buffer.alloc(row * H);
-    for (let y = 0; y < H; y++)
-      for (let x = 0; x < W; x++) {
-        const v = (x < 16 ? 0 : 255) ^ (flip ? 255 : 0);
-        const o = y * row + x * 3;
-        px[o] = v;
-        px[o + 1] = v;
-        px[o + 2] = v;
-      }
-    const head = Buffer.alloc(54);
-    head.write("BM", 0);
-    head.writeUInt32LE(54 + px.length, 2);
-    head.writeUInt32LE(54, 10);
-    head.writeUInt32LE(40, 14);
-    head.writeInt32LE(W, 18);
-    head.writeInt32LE(H, 22);
-    head.writeUInt16LE(1, 26);
-    head.writeUInt16LE(24, 28);
-    return Buffer.concat([head, px]);
-  };
+  const bmp = (flip: boolean) =>
+    makeBmp({
+      width: W,
+      height: H,
+      value: (x) => ((x < 16 ? 0 : 255) ^ (flip ? 255 : 0)),
+    });
 
   // Arm 3x on a SINGLE image first: it is a legal scale there.
   const single = path.resolve(__dirname, "../../tools/eval/data/photos/kodim23.png");
