@@ -25,12 +25,30 @@ node ../tools/wasm/parity.mjs # fails if the binary no longer matches core/src
 bun run lint                  # ESLint (includes the React hooks rules)
 bunx tsc --noEmit             # types
 bun run build                 # production build + service-worker precache
-bunx playwright test          # e2e; serve a fresh `bun run build` first
+bun run e2e                   # e2e (build first); exits with a real status code
+bun run e2e --ui              # e2e in watch/UI mode
 ```
 
-Playwright reuses an existing server on port 3102, so a stale `next start` from
-an earlier session can silently serve old chunks. Kill it if a run hangs with no
-test output.
+## E2E
+
+Run `bun run e2e`, not `bunx playwright test`. The wrapper in
+`scripts/e2e.mjs` starts the server, waits until it answers, then runs
+Playwright with the server already up.
+
+That ordering is not cosmetic. When Playwright spawns the server itself, the run
+reports its results and then **never exits** on Node 24 / Windows — it waits on a
+child it cannot reap. Measured on this repo: spawning the server hangs after
+"N passed" every time; with the server already listening the same suite exits in
+~2s with code 0. `next start` is single-process and dies cleanly on kill, so the
+fault is in the spawn/reap path, not the server or its config.
+
+Because of that, earlier results in this repo's history were read out of logs
+rather than from an exit code. The wrapper fixes that: it propagates Playwright's
+status, verified by making a test fail on purpose (EXIT=1) and restoring it
+(EXIT=0).
+
+A stale `next start` from an earlier session can still serve old chunks.
+`bun run e2e` reuses whatever holds port 3102, so kill it if results look stale.
 
 ## Layout
 
