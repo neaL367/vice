@@ -52,12 +52,6 @@ int vice_upscale_burst(const unsigned char* const* in, int n, int w, int h, int 
 int vice_upscale_progressive(const unsigned char* in, int w, int h, int ch, int scale,
                              unsigned char* out);
 
-/* ABI v5: Ordered dither at quantization (Bayer 8×8). mode=0 → none (legacy
- * path, bit-identical to vice_upscale); mode=1 → ordered (kills 8-bit banding
- * in smooth gradients). Same return contract as vice_upscale. */
-int vice_upscale_dithered(const unsigned char* in, int w, int h, int ch, int scale,
-                          unsigned char* out, int mode);
-
 /* ABI v6: 16-bit reconstruction. Same contract as vice_upscale (ch = 1, 3 or 4;
  * scales 2, 3, 4, 8 — 4 and 8 staged) but samples are unsigned 16-bit, 0..65535,
  * and the exact block-sum guarantee is enforced at 16-bit granularity: every
