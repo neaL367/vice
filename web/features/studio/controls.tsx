@@ -2,6 +2,7 @@
 
 import type { ExportFormat, Scale } from "./model";
 import { epsFromIso } from "../../lib/exif";
+import { EIGHT_X_MAX_SIDE } from "../../lib/engine";
 
 // One bottom dock: scale · dims · upscale · download · new image.
 // Dark card, hairline border, single primary action.
@@ -64,7 +65,10 @@ export function Controls({
           aria-label="Scale"
         >
           {([2, 3, 4, 8] as const).map((s) => {
-            const disabled = (s === 8 && !canUse8) || (s === 8 && isBurst);
+            // Burst fusion runs 2× or 4× only (core burst entry); 3× would
+            // reach the engine and come back as a failed job.
+            const disabled =
+              (s === 8 && !canUse8) || (isBurst && (s === 8 || s === 3));
             const active = scale === s;
             return (
               <button
@@ -73,9 +77,11 @@ export function Controls({
                 disabled={disabled}
                 title={
                   disabled
-                    ? s === 8 && isBurst
-                      ? "Burst fusion stops at 4×"
-                      : "8× needs an input ≤512px on the long side"
+                    ? isBurst && s !== 8
+                      ? "Burst fusion is 2× or 4× only"
+                      : isBurst
+                        ? "Burst fusion stops at 4×"
+                        : `8× needs an input ≤${EIGHT_X_MAX_SIDE}px on the long side`
                     : undefined
                 }
                 aria-pressed={scale === s}
@@ -217,12 +223,12 @@ export function Controls({
       </div>
   {isBurst ? (
     <p className="text-center text-[11.5px] text-[#6f6c66]">
-      Burst fusion stops at 4× — pick 2×, 3×, or 4×
+      Burst fusion is 2× or 4× only
     </p>
   ) : (
     canUse8 || (
       <p className="text-center text-[11.5px] text-[#6f6c66]">
-        8× needs an input ≤512px on the long side — pick 4× or a smaller image
+        8× needs an input ≤{EIGHT_X_MAX_SIDE}px on the long side — pick 4× or a smaller image
       </p>
     )
   )}

@@ -11,16 +11,29 @@ export interface UpscaleResult {
   ms: number;
 }
 
-// Memory ceiling: peak transient is dominated by float64 HR planes
-// (W²·s²·8B per channel plus upsample/descriptor temps ≈ ×3) plus I/O.
-// Refuse with guidance instead of OOMing the worker tab. Calibrated
-// conservatively: 768MB cap. Note for the 8× ship: 2048² input at 8×
-// needs ~6.4GB — 8× will require its own lower input cap (~512px).
+// Memory ceiling: peak transient is dominated by float64 HR planes.
+// The core processes one channel at a time and reuses its scratch buffers, so
+// peak tracks the HR plane count and NOT the channel count: measured, 512² at
+// 8× grows ~1.3GB whether the image is RGBA or grayscale.
+//
+// Refuse with guidance instead of OOMing the worker tab. 768MB cap.
 const PEAK_CAP_BYTES = 768 * 1024 * 1024;
 
-// 8× needs ~6.4GB at the 2048px input cap, so it carries its own input cap:
-// 512px longest side peaks ≈500MB, inside the generic ceiling with margin.
-export const EIGHT_X_MAX_SIDE = 512;
+// Float64 planes alive at peak, expressed per HR pixel and measured on the
+// committed WASM build (tools/wasm/mem-check.mjs re-measures these):
+// 2× 3.52, 3× 7.15, 4× 8.67, 8× 10.25. Rounded up so the estimate never
+// under-counts the real heap — under-counting is what lets an OOM through,
+// while over-counting only refuses a job slightly early.
+const PEAK_PLANES_PER_HR_PIXEL: Record<number, number> = {
+  2: 4,
+  3: 8,
+  4: 9.5,
+  8: 11,
+};
+
+// 8× at 512px measured 1.3GB — far past the 768MB ceiling — so it carries its
+// own input cap. 384px peaks ~700MB measured, inside the ceiling with margin.
+export const EIGHT_X_MAX_SIDE = 384;
 
 export function fitsEightX(w: number, h: number): boolean {
   return Math.max(w, h) <= EIGHT_X_MAX_SIDE;
@@ -33,7 +46,10 @@ export const BURST_MAX_FRAMES = 8;
 
 export function estimatePeakBytes(w: number, h: number, scale: number): number {
   const hr = w * scale * (h * scale);
-  return hr * 8 * 3 + hr * 4 * 2 + w * h * 4 * 2;
+  const planes = PEAK_PLANES_PER_HR_PIXEL[scale] ?? 11;
+  // HR float64 planes (the dominant term) plus I/O: the RGBA source and the
+  // RGBA result. Channel count deliberately absent — see the note above.
+  return hr * 8 * planes + w * h * 4 + hr * 4;
 }
 
 // Tiling: inputs whose whole-image peak exceeds TILE_PEAK_BYTES are split
@@ -177,7 +193,7 @@ export async function upscaleImage(
   const c = await load();
   if (scale === 8 && !fitsEightX(w, h))
     throw new Error(
-      `8× needs an input ≤512px on the long side (this one is ${Math.max(w, h)}px). Use a smaller image or 4×.`,
+      `8× needs an input ≤${EIGHT_X_MAX_SIDE}px on the long side (this one is ${Math.max(w, h)}px). Use a smaller image or 4×.`,
     );
   // Tiling is owned by the main thread's worker pool (see use-studio-job);
   // a run message big enough to tile must never reach the worker.
@@ -414,6 +430,10 @@ export async function upscaleBurst(
   if (inputs.length > BURST_MAX_FRAMES)
     throw new Error(`Burst takes at most ${BURST_MAX_FRAMES} frames (got ${inputs.length}).`);
   if (scale === 8) throw new Error("Burst stops at 4× — 8× fuses more than this device should attempt.");
+  // The core's burst entry accepts 2 or 4 only (vice_upscale_burst, core/src/api.cpp);
+  // 3 passes the UI's range check but returns -1 from the engine, so refuse it
+  // here with the same message the dock shows instead of surfacing "failed: -1".
+  if (scale === 3) throw new Error("Burst fusion is 2× or 4× only.");
   if (Math.max(w, h) > BURST_MAX_SIDE)
     throw new Error(
       `Burst frames larger than ${BURST_MAX_SIDE}px on the long side are refused (got ${Math.max(w, h)}px).`,

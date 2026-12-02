@@ -24,25 +24,6 @@ export function Workspace() {
   const { job, openImage, openBurst, reset, upscale, cancel } = useStudioJob();
   const [scale, setScale] = useState<Scale>(2);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("png");
-  // Opt-in noise tolerance. Deliberately NOT auto-armed: the ISO -> eps constant
-  // is not calibrated against real camera files yet, so turning the mode on
-  // automatically could cost fidelity on a clean frame. One click arms it, and
-  // the dock states the eps it will use.
-  const [noiseIso, setNoiseIso] = useState<number | null>(null);
-  const [noiseOn, setNoiseOn] = useState(false);
-
-  // Derive the noise setting from whatever input the job currently holds, which
-  // covers every entry path (drop, pick, paste) in one place.
-  const noiseSourceData = job.kind === "idle" ? null : job.input?.data ?? null;
-  useEffect(() => {
-    if (!noiseSourceData) {
-      setNoiseIso(null);
-      setNoiseOn(false);
-      return;
-    }
-    setNoiseIso(lookupIso(noiseSourceData)?.iso ?? null);
-    setNoiseOn(false);
-  }, [noiseSourceData]);
   // Replace-path failures (dock picker, header picker, drop, paste) must
   // never fail silent — a dead "nothing happens" is worse than an error.
   const [pickError, setPickError] = useState<string | null>(null);
@@ -68,7 +49,7 @@ export function Workspace() {
   }
 
   // Multi-file drop/pick opens a burst (frame 0 = reference). Burst fusion
-  // stops at 4×, so an armed 8× falls back to 2× on entry.
+  // runs 2× or 4× only, so an armed 8× or 3× falls back to 2× on entry.
   async function takeBurst(fs: File[]) {
     const imgs = fs.filter((f) => f.type.startsWith("image/")).slice(0, 8);
     if (imgs.length === 0) {
@@ -81,7 +62,7 @@ export function Workspace() {
     }
     try {
       const decoded = await Promise.all(imgs.map((f) => decodeFile(f)));
-      if (scale === 8) setScale(2);
+      if (scale === 8 || scale === 3) setScale(2);
       setPickError(null);
       setInstance((n) => n + 1);
       openBurst(decoded);
@@ -232,9 +213,6 @@ export function Workspace() {
       download={download}
       upscale={upscale}
       onCancel={cancel}
-      noiseIso={noiseIso}
-      noiseOn={noiseOn}
-      setNoiseOn={setNoiseOn}
     />
   );
 }
@@ -252,9 +230,6 @@ function ActiveWorkspace({
   download,
   upscale,
   onCancel,
-  noiseIso,
-  noiseOn,
-  setNoiseOn,
 }: {
   // verification runs on this workspace's own result, so it resets with the key
   input: StudioImage;
@@ -267,9 +242,6 @@ function ActiveWorkspace({
   onPickFiles: (fs: File[]) => void;
   onReset: () => void;
   download: (out: StudioImage, name: string, s: number, precise?: PreciseResult) => void;
-  noiseIso: number | null;
-  noiseOn: boolean;
-  setNoiseOn: (on: boolean) => void;
   upscale: (s: Scale, opts?: { eps?: number }) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -278,6 +250,17 @@ function ActiveWorkspace({
   const framesN = job.frames?.length ?? 1;
   const [viewMode, setViewMode] = useState<"split" | "diff">("split");
   const [verifyText, setVerifyText] = useState<string | null>(null);
+  // Opt-in noise tolerance. Deliberately NOT auto-armed: the ISO -> eps constant
+  // is not calibrated against real camera files yet, so turning the mode on
+  // automatically could cost fidelity on a clean frame. One click arms it, and
+  // the dock states the eps it will use.
+  //
+  // Both live here rather than in Workspace: this component is keyed per image
+  // (see the key on <ActiveWorkspace>), so a new upload remounts it and the
+  // "off by default" invariant needs no effect to enforce. Deriving the ISO per
+  // render is a WeakMap lookup.
+  const noiseIso = lookupIso(input.data)?.iso ?? null;
+  const [noiseOn, setNoiseOn] = useState(false);
 
   // The guarantee, measured on the result the user is looking at. Noise-mode
   // results are expected to fail it (that path waives it), so the readout is

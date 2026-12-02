@@ -27,6 +27,50 @@ if (core._vice_abi_version() !== 10) {
   process.exit(1);
 }
 
+// Gray+alpha (colorType 4) is a legal 16-bit PNG the studio cannot carry:
+// the engine and the exporter take 1/3/4 channels. It used to fail as
+// "Truncated PNG data" (the 2-channel stride was read as 4), which hid the real
+// cause. It must now be refused by name — a clear message, not a stride bug.
+{
+  const { deflateSync } = await import("node:zlib");
+  const crc32 = (buf) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) {
+      c ^= buf[i];
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    out.write(type, 4, "ascii");
+    data.copy(out, 8);
+    out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+    return out;
+  };
+  // 2x1, 16-bit, colorType 4: four samples (two per pixel).
+  const raw = Buffer.from([0, 0x03, 0xe8, 0xff, 0xff, 0x07, 0xd0, 0x75, 0x30]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(2, 0);
+  ihdr.writeUInt32BE(1, 4);
+  ihdr[8] = 16;
+  ihdr[9] = 4;
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const png = Buffer.concat([sig, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+  let msg = null;
+  try {
+    await decodePng(new Uint8Array(png));
+  } catch (e) {
+    msg = String(e.message);
+  }
+  if (!msg || !/gray\+alpha/i.test(msg)) {
+    console.error("  FAIL gray+alpha PNG should be refused by name, got: " + msg);
+    process.exit(1);
+  }
+  console.log("  ok   gray+alpha PNG refused with a clear message");
+}
+
 const W = 96, H = 64, CH = 3, S = 2;
 const LW = W / S, LH = H / S;
 

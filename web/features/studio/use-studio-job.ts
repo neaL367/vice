@@ -45,7 +45,9 @@ const POOL_SIZE = (() => {
 })();
 
 function spawnOneWorker(): Worker {
-  return new Worker(new URL("../../workers/vice.worker.ts", import.meta.url));
+  // Explicit module worker: the worker imports the engine layer, which uses
+  // dynamic import() to load the Emscripten glue at runtime.
+  return new Worker(new URL("../../workers/vice.worker.ts", import.meta.url), { type: "module" });
 }
 
 function createWorkerPool(): Worker[] {
@@ -150,6 +152,11 @@ export function useStudioJob() {
           for (const r of pending) r(err);
         };
         const tileCh: 3 | 4 = precise.ch;
+        // Self-healing, mirroring the 8-bit tiled lane: a worker whose compute
+        // wedges never fires "error", so a deadline alone would fail the whole
+        // job on one bad slot. Each retry replaces the slot's worker and hands
+        // the tile to it; the budget bounds total respawns.
+        let respawnBudget = workers.length * 2;
         const result = await upscaleTiled16(
           precise.samples,
           input.w,
@@ -158,67 +165,88 @@ export function useStudioJob() {
           scale,
           (task: Tile16Task, lane: number) =>
             new Promise<Tile16Result>((resolve, reject) => {
-              const wrk = workersRef.current[lane % workersRef.current.length];
+              // One attempt's listeners plus its deadline. A wedged or crashed
+              // worker never reports, so a deadline alone would fail the whole
+              // job on a single bad slot; instead the slot is replaced and the
+              // tile is attempted again, up to respawnBudget times.
               let settled = false;
-              const cleanup = () => {
-                clearTimeout(timer);
-                wrk.removeEventListener("message", onMsg);
-                wrk.removeEventListener("error", onErr);
-                pending.delete(reject);
-              };
-              const finish = () => {
-                settled = true;
-                cleanup();
-              };
-              const onMsg = (ev: MessageEvent) => {
+              const runAttempt = (attempt: number) => {
                 if (settled) return;
-                const m = ev.data;
-                if (m.id !== id || m.tileId !== task.tileId) return;
-                finish();
-                if (m.type === "error") reject(new Error(m.message));
-                else
-                  resolve({
-                    data: m.data as Uint16Array,
-                    validW: m.validW,
-                    validH: m.validH,
-                    vx0: m.vx0,
-                    vy0: m.vy0,
-                    residual: m.residual,
-                  });
+                const wrk = workersRef.current[lane % workersRef.current.length];
+                const retry = (reason: string) => {
+                  if (settled) return;
+                  if (respawnBudget <= 0) {
+                    settled = true;
+                    pending.delete(reject);
+                    reject(new Error(reason));
+                    return;
+                  }
+                  respawnBudget--;
+                  // A wedged worker stays wedged: replace the slot, don't
+                  // re-post to it and burn another deadline.
+                  const nw = spawnOneWorker();
+                  const idx = workersRef.current.indexOf(wrk);
+                  if (idx >= 0) workersRef.current[idx] = nw;
+                  wrk.terminate();
+                  detach();
+                  runAttempt(attempt + 1);
+                };
+                const onMsg = (ev: MessageEvent) => {
+                  if (settled) return;
+                  const m = ev.data;
+                  if (m.id !== id || m.tileId !== task.tileId) return;
+                  settled = true;
+                  detach();
+                  pending.delete(reject);
+                  if (m.type === "error") reject(new Error(m.message));
+                  else
+                    resolve({
+                      data: m.data as Uint16Array,
+                      validW: m.validW,
+                      validH: m.validH,
+                      vx0: m.vx0,
+                      vy0: m.vy0,
+                      residual: m.residual,
+                    });
+                };
+                const onErr = (ev: ErrorEvent) =>
+                  retry(ev.message || "Worker error during 16-bit tile");
+                const timer = setTimeout(
+                  () => retry("A 16-bit tile exceeded its compute deadline"),
+                  90_000,
+                );
+                const detach = () => {
+                  clearTimeout(timer);
+                  wrk.removeEventListener("message", onMsg);
+                  wrk.removeEventListener("error", onErr);
+                };
+                pending.add(reject);
+                wrk.addEventListener("message", onMsg);
+                wrk.addEventListener("error", onErr);
+                // The tile buffer is transferred, so a retry needs its own copy.
+                const samples = attempt === 0 ? task.samples : new Uint16Array(task.samples);
+                wrk.postMessage(
+                  {
+                    type: "tile16",
+                    id,
+                    tileId: task.tileId,
+                    samples,
+                    pw: task.pw,
+                    ph: task.ph,
+                    ch: tileCh,
+                    scale,
+                    ranges: task.ranges,
+                    vx0: task.vx0,
+                    vy0: task.vy0,
+                    vx1: task.vx1,
+                    vy1: task.vy1,
+                    px0: task.px0,
+                    py0: task.py0,
+                  },
+                  { transfer: [samples.buffer] },
+                );
               };
-              const onErr = (ev: ErrorEvent) => {
-                if (settled) return;
-                finish();
-                reject(new Error(ev.message || "Worker error during 16-bit tile"));
-              };
-              const timer = setTimeout(() => {
-                if (settled) return;
-                finish();
-                reject(new Error("A 16-bit tile exceeded its compute deadline"));
-              }, 90_000);
-              pending.add(reject);
-              wrk.addEventListener("message", onMsg);
-              wrk.addEventListener("error", onErr);
-              wrk.postMessage(
-                {
-                  type: "tile16",
-                  id,
-                  tileId: task.tileId,
-                  samples: task.samples,
-                  pw: task.pw,
-                  ph: task.ph,
-                  ch: tileCh,
-                  scale,
-                  ranges: task.ranges,
-                  vx0: task.vx0,
-                  vy0: task.vy0,
-                  vx1: task.vx1,
-                  vy1: task.vy1,
-                  px0: task.px0,
-                  py0: task.py0,
-                },
-                { transfer: [task.samples.buffer] },
-              );
+              runAttempt(0);
             }),
           {
             lanes: Math.min(workers.length, 8),

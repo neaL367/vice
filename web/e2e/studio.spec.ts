@@ -447,7 +447,47 @@ test("8x disables on large inputs", async ({ page }) => {
   await page.locator('input[type="file"]').first().setInputFiles(photo);
   const eight = page.getByRole("button", { name: "8×", exact: true });
   await expect(eight).toBeDisabled();
-  await expect(eight).toHaveAttribute("title", /512px/);
+  await expect(eight).toHaveAttribute("title", /384px/);
+});
+
+// The memory ceiling is measured, not guessed: an input just under the 8x cap
+// must actually run, and one just over it must be refused with guidance rather
+// than OOMing the tab. tools/wasm/mem-check.mjs pins the model; this pins the
+// user-visible consequence.
+test("8x cap reflects the measured memory ceiling", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("Upscale your image")).toBeVisible();
+  // Past EIGHT_X_MAX_SIDE (384). Width chosen so a 24-bit BMP row is already
+  // 4-byte aligned (388*3 = 1164); BMP rows are padded, and an unaligned row
+  // makes the decoder reject the file before the cap is ever consulted.
+  const W = 388;
+  const H = 24;
+  const row = W * 3;
+  const px = Buffer.alloc(row * H);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const v = x < W / 2 ? 0 : 255;
+      const o = (H - 1 - y) * row + x * 3;
+      px[o] = v;
+      px[o + 1] = v;
+      px[o + 2] = v;
+    }
+  const head = Buffer.alloc(54);
+  head.write("BM", 0);
+  head.writeUInt32LE(54 + px.length, 2);
+  head.writeUInt32LE(54, 10);
+  head.writeUInt32LE(40, 14);
+  head.writeInt32LE(W, 18);
+  head.writeInt32LE(H, 22);
+  head.writeUInt16LE(1, 26);
+  head.writeUInt16LE(24, 28);
+  await page.locator('input[type="file"]').first().setInputFiles({
+    name: "edge.bmp",
+    mimeType: "image/bmp",
+    buffer: Buffer.concat([head, px]),
+  });
+  await expect(page.getByRole("button", { name: "8×", exact: true })).toBeDisabled();
+  await expect(page.getByText(/8× needs an input ≤384px/)).toBeVisible();
 });
 
 // Offline: after first load the service worker serves shell + WASM from
@@ -624,6 +664,66 @@ test("burst fuses multiple frames", async ({ page }) => {
     return { w: c.width, h: c.height };
   });
   expect(dims).toEqual({ w: 128, h: 128 });
+  expect(errors).toEqual([]);
+});
+test("burst refuses 3x and falls back to 2x instead of failing the job", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("/");
+  await expect(page.getByText("Upscale your image")).toBeVisible();
+
+  // Two tiny frames is enough: this test is about which scales reach the
+  // engine, not about fusion quality.
+  const W = 32;
+  const H = 32;
+  const bmp = (flip: boolean) => {
+    const row = W * 3;
+    const px = Buffer.alloc(row * H);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const v = (x < 16 ? 0 : 255) ^ (flip ? 255 : 0);
+        const o = y * row + x * 3;
+        px[o] = v;
+        px[o + 1] = v;
+        px[o + 2] = v;
+      }
+    const head = Buffer.alloc(54);
+    head.write("BM", 0);
+    head.writeUInt32LE(54 + px.length, 2);
+    head.writeUInt32LE(54, 10);
+    head.writeUInt32LE(40, 14);
+    head.writeInt32LE(W, 18);
+    head.writeInt32LE(H, 22);
+    head.writeUInt16LE(1, 26);
+    head.writeUInt16LE(24, 28);
+    return Buffer.concat([head, px]);
+  };
+
+  // Arm 3x on a SINGLE image first: it is a legal scale there.
+  const single = path.resolve(__dirname, "../../tools/eval/data/photos/kodim23.png");
+  await page.locator('input[type="file"]').first().setInputFiles(single);
+  await page.getByRole("button", { name: "3×", exact: true }).click();
+  await expect(page.getByRole("button", { name: "3×", exact: true })).toHaveAttribute("aria-pressed", "true");
+
+  // Now replace it with a burst: 3x must be refused, the run must not start at 3x.
+  await page.locator('input[type="file"]').first().setInputFiles([
+    { name: "b0.bmp", mimeType: "image/bmp", buffer: bmp(false) },
+    { name: "b1.bmp", mimeType: "image/bmp", buffer: bmp(true) },
+  ]);
+  await expect(page.getByRole("button", { name: "3×", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "3×", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByText("Burst fusion is 2× or 4× only")).toBeVisible();
+
+  await page.getByRole("button", { name: "Upscale" }).click();
+  await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 120000 });
+  // 2x, not a failed job: the previous bug returned "vice_upscale_burst failed: -1".
+  await expect(page.getByText("Something went wrong")).toHaveCount(0);
+  const dims = await page.evaluate(() => {
+    const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement | null;
+    if (!c) throw new Error("output canvas missing");
+    return { w: c.width, h: c.height };
+  });
+  expect(dims).toEqual({ w: 64, h: 64 });
   expect(errors).toEqual([]);
 });
 test("verify shows the range guarantee holding on a default-path result", async ({ page }) => {

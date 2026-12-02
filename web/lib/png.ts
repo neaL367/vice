@@ -79,6 +79,14 @@ export async function decodePng(input: ArrayBuffer | Uint8Array): Promise<PngIma
       "Unsupported PNG color type " + colorType + (colorType === 3 ? " (palette)" : ""),
     );
   }
+  // Gray+alpha (colorType 4) carries TWO channels per pixel. Folding it into the
+  // 4-channel branch used to mis-size the scanline stride, so a valid file failed
+  // as "Truncated PNG data". The studio has no 2-channel surface (engine and
+  // exporter both take 1/3/4), so refuse it by name instead of decoding it into
+  // the wrong shape; callers fall back to the canvas path.
+  if (colorType === 4) {
+    throw new Error("Gray+alpha (2-channel) PNG is not supported; re-save as RGBA or grayscale");
+  }
   const ch: PngChannels = colorType === 0 ? 1 : colorType === 2 ? 3 : 4;
 
   const idat: Uint8Array[] = [];
