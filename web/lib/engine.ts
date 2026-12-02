@@ -52,18 +52,48 @@ export function estimatePeakBytes(w: number, h: number, scale: number): number {
   return hr * 8 * planes + w * h * 4 + hr * 4;
 }
 
-// Tiling: inputs whose whole-image peak exceeds TILE_PEAK_BYTES are split
-// into overlapping tiles (halo covers kernel/descriptor neighborhoods; unit
-// test proves bit-exact agreement with whole-image runs). Each tile runs
-// through the ranged export with the GLOBAL channel clamp range, so tile
-// results stitch exactly; only valid regions are kept. Also yields real
-// per-tile progress. Tiled scales are 2/3/4 (8× inputs are capped small).
+// Tiling: inputs larger than one tile are split into overlapping tiles (halo
+// covers kernel/descriptor neighborhoods; unit test proves bit-exact agreement
+// against whole-image runs). Each tile runs through the ranged export with the
+// GLOBAL channel clamp range, so tile results stitch exactly; only valid
+// regions are kept. Tiled scales are 2/3/4 (8× inputs are capped small).
 export const TILE = 512;
 export const HALO = 16;
-const TILE_PEAK_BYTES = 256 * 1024 * 1024;
+
+/** Padded tile side: the geometry a worker actually allocates for. */
+export const PADDED_TILE = TILE + 2 * HALO;
+
+// Peak memory of ONE tiled worker, measured (tools/wasm/mem-check.mjs):
+// 544² RGBA at 2/3/4× grows 28 / 165 / 332 MB. The whole-image estimate is used
+// as the model here because a padded tile is, to the engine, just an image.
+function oneTilePeakBytes(scale: number): number {
+  return estimatePeakBytes(PADDED_TILE, PADDED_TILE, scale);
+}
+
+/**
+ * How many tiles may run concurrently without breaking the memory ceiling.
+ *
+ * This is the number that matters and the one that was missing: tiles run in
+ * parallel, so a tiled run peaks at lanes × oneTilePeak, not at oneTilePeak.
+ * Unbounded, 4× on an 8-core machine asks for 2.66 GB from a 768 MB ceiling.
+ */
+export function maxTilingLanes(scale: number, cap: number = PEAK_CAP_BYTES): number {
+  return Math.max(1, Math.min(8, Math.floor(cap / oneTilePeakBytes(scale))));
+}
+
+/** Peak of a tiled run at the concurrency the engine would actually use. */
+export function tiledPeakBytes(scale: number): number {
+  return maxTilingLanes(scale) * oneTilePeakBytes(scale);
+}
 
 export function needsTiling(w: number, h: number, scale: number): boolean {
-  return scale !== 8 && (w > TILE || h > TILE || estimatePeakBytes(w, h, scale) > TILE_PEAK_BYTES);
+  if (scale === 8) return false;
+  // Larger than one tile: the whole-image lane would have to hold the entire
+  // HR plane, so splitting is the cheaper shape regardless of the cap.
+  if (w > TILE || h > TILE) return true;
+  // Fits one tile: tile only when the bounded tiled run is genuinely cheaper
+  // than the whole-image one. Both sides are measured at this point.
+  return tiledPeakBytes(scale) < estimatePeakBytes(w, h, scale);
 }
 
 // Burst core layers ~6 float64 HR planes (x, shifted, up, back, corr, nd)

@@ -10,7 +10,7 @@
 // here leaves use-studio-job.ts to own job state and the worker lifecycle.
 
 import type { Scale, StudioImage } from "./model";
-import { HALO, TILE } from "../../lib/engine";
+import { HALO, maxTilingLanes, TILE } from "../../lib/engine";
 import type { PreciseSource } from "../../lib/precise";
 import {
   channelRanges8,
@@ -105,7 +105,9 @@ export async function runTiled8(
   const run = new TileRun<TileJob8>({
     id,
     jobs,
-    lanes: Math.min(ctx.workersRef.current.length, 8),
+    // Bound by the memory model first, then by the pool: tiles are concurrent,
+    // so an unbounded lane count multiplies the per-tile peak by core count.
+    lanes: Math.min(ctx.workersRef.current.length, maxTilingLanes(scale)),
     workerAt: (lane) => ctx.workersRef.current[lane],
     replaceWorker: (_lane, dead) => {
       const fresh = ctx.spawnWorker();
@@ -217,7 +219,9 @@ export async function runTiled16(
   const run = new TileRun<TileJob16>({
     id,
     jobs,
-    lanes: Math.min(ctx.workersRef.current.length, 8),
+    // Bound by the memory model first, then by the pool: tiles are concurrent,
+    // so an unbounded lane count multiplies the per-tile peak by core count.
+    lanes: Math.min(ctx.workersRef.current.length, maxTilingLanes(scale)),
     workerAt: (lane) => ctx.workersRef.current[lane % ctx.workersRef.current.length],
     replaceWorker: (_lane, dead) => {
       const fresh = ctx.spawnWorker();

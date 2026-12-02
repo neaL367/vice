@@ -10,7 +10,13 @@ import createCore from "../../web/public/wasm/core.js";
 
 // Imported, not mirrored: the point is to test the SHIPPED model against
 // measurement, so the constants must move with the engine.
-import { EIGHT_X_MAX_SIDE, estimatePeakBytes as EST } from "../../web/lib/engine.ts";
+import {
+  EIGHT_X_MAX_SIDE,
+  PADDED_TILE,
+  estimatePeakBytes as EST,
+  maxTilingLanes,
+  tiledPeakBytes,
+} from "../../web/lib/engine.ts";
 const PEAK_CAP_BYTES = 768 * 1024 * 1024;
 
 // Cases the studio must be able to serve, sized at and below each lane's limit.
@@ -54,10 +60,61 @@ for (const { label, w, h, ch, scale } of CASES) {
   );
   if (!ok) failed++;
 }
+// --- tiled lane -----------------------------------------------------------
+// A tiled run peaks at lanes x one-tile growth, so the bound that matters is
+// maxTilingLanes(), not the per-tile number. Measure one padded tile through
+// the ranged entry and check the model against it.
+for (const scale of [2, 3, 4]) {
+  const core = await createCore();
+  const w = PADDED_TILE;
+  const h = PADDED_TILE;
+  const ch = 4;
+  const px = new Uint8Array(w * h * ch).map((_, i) => (i * 37) & 255);
+  const pin = core._malloc(px.length);
+  core.HEAPU8.set(px, pin);
+  const pout = core._malloc(w * scale * h * scale * ch);
+  const pr = core._malloc(64);
+  const dv = new DataView(core.HEAPU8.buffer, pr, 64);
+  for (let c = 0; c < ch; c++) {
+    let lo = 255;
+    let hi = 0;
+    for (let i = c; i < px.length; i += ch) {
+      if (px[i] < lo) lo = px[i];
+      if (px[i] > hi) hi = px[i];
+    }
+    // Float index into the 8-double range block, not a byte offset.
+    dv.setFloat64(c * 2 * 8, lo, true);
+    dv.setFloat64((c * 2 + 1) * 8, hi, true);
+  }
+  const before = core.HEAPU8.length;
+  const rc = core._vice_upscale_ranged(pin, w, h, ch, scale, pout, pr);
+  const grown = core.HEAPU8.length - before;
+  core._free(pin);
+  core._free(pout);
+  core._free(pr);
+  if (rc !== 0) {
+    console.error(`  tiled ${scale}x: engine rc=${rc}`);
+    failed++;
+    continue;
+  }
+  const perTile = EST(PADDED_TILE, PADDED_TILE, scale);
+  const lanes = maxTilingLanes(scale);
+  const ok = perTile >= grown && lanes * grown <= PEAK_CAP_BYTES;
+  console.log(
+    `  tiled ${scale}x: measure ${(grown / 1048576).toFixed(0)}MB/tile, model ${(perTile / 1048576).toFixed(0)}MB, ` +
+      `${lanes} lanes -> ${((lanes * grown) / 1048576).toFixed(0)}MB (cap ${PEAK_CAP_BYTES / 1048576}MB) ${ok ? "ok" : "OVER"}`,
+  );
+  if (!ok) failed++;
+}
+if (tiledPeakBytes(4) > PEAK_CAP_BYTES) {
+  console.error("MEMORY FAIL: the 4x tiled bound exceeds the ceiling even at one lane");
+  failed++;
+}
+
 if (failed > 0) {
   console.error(
-    `MEMORY FAIL: ${failed} case(s) where estimatePeakBytes under-counts real heap growth — ` +
-      "the PEAK_CAP_BYTES refusal will admit jobs that OOM.",
+    `MEMORY FAIL: ${failed} case(s) outside the memory model — a refused job can still OOM, ` +
+      "or an admitted one peaks past the ceiling.",
   );
   process.exit(1);
 }
