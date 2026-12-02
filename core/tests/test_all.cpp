@@ -206,6 +206,18 @@ int main() {
     CHECK(vice_upscale_ranged(in.data(), 8, 8, 1, 2, o2.data(), rg) == 0);
     CHECK(o1 == o2);
     CHECK(vice_upscale_ranged(in.data(), 8, 8, 1, 2, o2.data(), nullptr) == -1);
+    // Domain parity with the 16-bit sibling: the 8-bit entries work in 0..255
+    // level units, so an out-of-domain range is a caller bug (it used to be
+    // clamped silently, which let a tiled run reconstruct against a range the
+    // whole-image run would never use).
+    {
+      double outLo[2] = {-1.0e9, 100.0};
+      double outHi[2] = {0.0, 1.0e9};
+      CHECK(vice_upscale_ranged(in.data(), 8, 8, 1, 2, o2.data(), outLo) == -1);
+      CHECK(vice_upscale_ranged(in.data(), 8, 8, 1, 2, o2.data(), outHi) == -1);
+      double inverted[2] = {200.0, 100.0};
+      CHECK(vice_upscale_ranged(in.data(), 8, 8, 1, 2, o2.data(), inverted) == -1);
+    }
   }
 
   // Burst contracts: shift exactness, registration on pseudo-texture,
@@ -922,6 +934,13 @@ int main() {
     CHECK(vice_upscale_noisy(nullptr, w, h, CH, s, again.data(), 12.0) == -1);
     CHECK(vice_upscale_noisy(in.data(), w, h, CH, 5, again.data(), 12.0) == -1);
     CHECK(vice_upscale_noisy(in.data(), w, h, CH, s, again.data(), -1.0) == -1);
+    // Non-finite eps is not a small eps: NaN makes every soft-threshold
+    // comparison false, collapsing the data term while still returning 0.
+    // It has to be rejected at the boundary like a negative value.
+    CHECK(vice_upscale_noisy(in.data(), w, h, CH, s, again.data(),
+                             std::numeric_limits<double>::quiet_NaN()) == -1);
+    CHECK(vice_upscale_noisy(in.data(), w, h, CH, s, again.data(),
+                             std::numeric_limits<double>::infinity()) == -1);
 
     // 16-bit sibling: same contract, sample units are 0..65535.
     std::vector<unsigned short> in16((size_t)w * h, 30000), out16((size_t)ow * oh);
@@ -957,6 +976,13 @@ int main() {
     CHECK(vice_upscale_noisy_shot(nullptr, w, h, CH, s, a.data(), 0.4, 9.0, 0.5) == -1);
     CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(), -1.0, 9.0, 0.5) == -1);
     CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(), 0.4, 9.0, 0.0) == -1);
+    // Same finiteness rule on the shot-noise parameters.
+    CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(),
+                                  std::numeric_limits<double>::quiet_NaN(), 9.0, 0.5) == -1);
+    CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(), 0.4,
+                                  std::numeric_limits<double>::quiet_NaN(), 0.5) == -1);
+    CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(), 0.4, 9.0,
+                                  std::numeric_limits<double>::quiet_NaN()) == -1);
   }
 
   // ABI v10: tiled noise tolerance must stitch exactly against a whole-image
@@ -1007,6 +1033,14 @@ int main() {
     CHECK(mism == 0);
     CHECK(vice_upscale_ranged_noisy(tile.data(), tw, h, CH, 5, tileOut.data(), eps, range) == -1);
     CHECK(vice_upscale_ranged_noisy(tile.data(), tw, h, CH, s, tileOut.data(), -1.0, range) == -1);
+    CHECK(vice_upscale_ranged_noisy(tile.data(), tw, h, CH, s, tileOut.data(),
+                                    std::numeric_limits<double>::quiet_NaN(), range) == -1);
+    // 16-bit sibling: same boundary rule, same rejection.
+    std::vector<unsigned short> in16((size_t)w * h * CH);
+    for (size_t i = 0; i < in16.size(); i++) in16[i] = (unsigned short)((i * 37) & 65535);
+    std::vector<unsigned short> out16((size_t)ow * oh * CH);
+    CHECK(vice_upscale_noisy_u16(in16.data(), w, h, CH, s, out16.data(),
+                                 std::numeric_limits<double>::quiet_NaN()) == -1);
   }
 
   // H11 (dither): ordered Bayer 8×8 at quantization output.

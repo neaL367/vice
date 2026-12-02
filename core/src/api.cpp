@@ -30,6 +30,12 @@ bool valid_range(double lo, double hi) {
   return std::isfinite(lo) && std::isfinite(hi) && lo <= hi;
 }
 
+// Noise-level guard. Sign alone is not enough: NaN fails every comparison in
+// the soft threshold (data term collapses to zero) and +inf zeroes every
+// residual (the loop returns its lanczos init untouched). Both would come back
+// with rc=0 and look like a successful reconstruction.
+bool valid_eps(double eps) { return std::isfinite(eps) && eps >= 0.0; }
+
 // Integer-exact block quantization: round, then push ±1 levels along largest
 // fractional headroom until the block sums to s²× the source byte exactly.
 // Always terminates exact: target ∈ [0, 255s²], and err ≠ 0 implies some pixel
@@ -367,8 +373,11 @@ double noisy_channel(const std::vector<double>& lr, int w, int h, int scale,
 
 int vice_upscale_noisy(const unsigned char* in, int w, int h, int ch, int scale,
                        unsigned char* out, double eps) {
+  // Finiteness, not just sign: a NaN eps makes every comparison in the
+  // soft-threshold false, so the data term collapses and the call silently
+  // returns a regularized blur with rc=0. Reject it at the boundary.
   if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
-      (scale != 2 && scale != 3 && scale != 4 && scale != 8) || eps < 0.0)
+      (scale != 2 && scale != 3 && scale != 4 && scale != 8) || !valid_eps(eps))
     return -1;
   const int ow = w * scale;
   std::vector<double> lr((size_t)w * h), x;
@@ -396,10 +405,15 @@ int vice_upscale_ranged_noisy(const unsigned char* in, int w, int h, int ch, int
                               unsigned char* out, double eps, const double* clamp_lo_hi) {
   if (!in || !out || !clamp_lo_hi || w <= 0 || h <= 0 ||
       (ch != 1 && ch != 3 && ch != 4) || (scale != 2 && scale != 3 && scale != 4) ||
-      eps < 0.0)
+      !valid_eps(eps))
     return -1;
+  // Same domain rule as vice_upscale_ranged_u16 (which bounds 0..65535): the
+  // 8-bit entries work in 0..255 level units, so a range outside that is a
+  // caller bug, not a clamp to honour.
   for (int c = 0; c < ch; c++)
-    if (!valid_range(clamp_lo_hi[(size_t)c * 2], clamp_lo_hi[(size_t)c * 2 + 1])) return -1;
+    if (!valid_range(clamp_lo_hi[(size_t)c * 2], clamp_lo_hi[(size_t)c * 2 + 1]) ||
+        clamp_lo_hi[(size_t)c * 2] < 0.0 || clamp_lo_hi[(size_t)c * 2 + 1] > 255.0)
+      return -1;
   const int ow = w * scale;
   std::vector<double> lr((size_t)w * h), x;
   double worst = 0.0;
@@ -425,8 +439,11 @@ int vice_upscale_ranged_noisy(const unsigned char* in, int w, int h, int ch, int
 // noise level varies with signal; this follows it.
 int vice_upscale_noisy_shot(const unsigned char* in, int w, int h, int ch, int scale,
                             unsigned char* out, double a, double b, double k) {
+  // Same boundary discipline as the constant-eps entry: eps(y) = k*sqrt(a*y+b)
+  // is NaN for any non-finite input, and NaN defeats the soft threshold.
   if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
-      (scale != 2 && scale != 3 && scale != 4 && scale != 8) || a < 0.0 || b < 0.0 || k <= 0.0)
+      (scale != 2 && scale != 3 && scale != 4 && scale != 8) || !valid_eps(a) || !valid_eps(b) ||
+      !std::isfinite(k) || !(k > 0.0))
     return -1;
   const int ow = w * scale;
   std::vector<double> lr((size_t)w * h), x;
@@ -451,7 +468,7 @@ int vice_upscale_noisy_shot(const unsigned char* in, int w, int h, int ch, int s
 int vice_upscale_noisy_u16(const unsigned short* in, int w, int h, int ch, int scale,
                            unsigned short* out, double eps) {
   if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
-      (scale != 2 && scale != 3 && scale != 4 && scale != 8) || eps < 0.0)
+      (scale != 2 && scale != 3 && scale != 4 && scale != 8) || !valid_eps(eps))
     return -1;
   const int ow = w * scale;
   std::vector<double> lr((size_t)w * h), x;
@@ -481,7 +498,9 @@ int vice_upscale_ranged(const unsigned char* in, int w, int h, int ch, int scale
       (scale != 2 && scale != 3 && scale != 4))
     return -1;
   for (int c = 0; c < ch; c++)
-    if (!valid_range(clamp_lo_hi[(size_t)c * 2], clamp_lo_hi[(size_t)c * 2 + 1])) return -1;
+    if (!valid_range(clamp_lo_hi[(size_t)c * 2], clamp_lo_hi[(size_t)c * 2 + 1]) ||
+        clamp_lo_hi[(size_t)c * 2] < 0.0 || clamp_lo_hi[(size_t)c * 2 + 1] > 255.0)
+      return -1;
   const int ow = w * scale;
   double worst = 0.0;
   std::vector<double> lr(static_cast<size_t>(w) * h);
