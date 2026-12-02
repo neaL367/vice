@@ -375,10 +375,15 @@ int vice_upscale_noisy(const unsigned char* in, int w, int h, int ch, int scale,
 // (no exact block sums) with the ranged contract: the caller supplies the global
 // per-channel clamp range so tiles stitch against a whole-image run.
 int vice_upscale_ranged_noisy(const unsigned char* in, int w, int h, int ch, int scale,
-                              unsigned char* out, double eps, const double* clamp_lo_hi) {
+                              unsigned char* out, double eps, const double* clamp_lo_hi,
+                              double shot_a, double shot_b, double shot_k) {
+  // shot_k > 0 selects the signal-dependent form; k == 0 is the scalar one.
+  // Both are validated regardless, so a caller cannot smuggle a NaN through the
+  // unused branch and have it reach the soft threshold later.
   if (!in || !out || !clamp_lo_hi || w <= 0 || h <= 0 ||
       (ch != 1 && ch != 3 && ch != 4) || (scale != 2 && scale != 3 && scale != 4) ||
-      !valid_eps(eps))
+      !valid_eps(eps) || !valid_eps(shot_a) || !valid_eps(shot_b) || !std::isfinite(shot_k) ||
+      shot_k < 0.0)
     return -1;
   // Same domain rule as vice_upscale_ranged_u16 (which bounds 0..65535): the
   // 8-bit entries work in 0..255 level units, so a range outside that is a
@@ -393,31 +398,9 @@ int vice_upscale_ranged_noisy(const unsigned char* in, int w, int h, int ch, int
   for (int c = 0; c < ch; c++) {
     for (int i = 0; i < w * h; i++) lr[(size_t)i] = in[(size_t)i * ch + c];
     const double range[2] = {clamp_lo_hi[(size_t)c * 2], clamp_lo_hi[(size_t)c * 2 + 1]};
-    worst = std::max(worst, noisy_channel(lr, w, h, scale, x, noisy_params(eps), range));
-    write_plane_rounded<unsigned char, 255>(x, ow, h * scale, ch, c, 1.0, out);
-  }
-  g_last_residual = worst;
-  return 0;
-}
-
-// Signal-dependent variant: eps(y) = k * sqrt(a*y + b) per sample, the shot-noise
-// shape. One constant eps has to be wrong somewhere in a real frame because the
-// noise level varies with signal; this follows it.
-int vice_upscale_noisy_shot(const unsigned char* in, int w, int h, int ch, int scale,
-                            unsigned char* out, double a, double b, double k) {
-  // Same boundary discipline as the constant-eps entry: eps(y) = k*sqrt(a*y+b)
-  // is NaN for any non-finite input, and NaN defeats the soft threshold.
-  if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
-      (scale != 2 && scale != 3 && scale != 4 && scale != 8) || !valid_eps(a) || !valid_eps(b) ||
-      !std::isfinite(k) || !(k > 0.0))
-    return -1;
-  const int ow = w * scale;
-  std::vector<double> lr((size_t)w * h), x;
-  const vice::NoisyParams p = shot_params(a, b, k);
-  double worst = 0.0;
-  for (int c = 0; c < ch; c++) {
-    for (int i = 0; i < w * h; i++) lr[(size_t)i] = in[(size_t)i * ch + c];
-    worst = std::max(worst, noisy_channel(lr, w, h, scale, x, p));
+    const vice::NoisyParams p =
+        shot_k > 0.0 ? shot_params(shot_a, shot_b, shot_k) : noisy_params(eps);
+    worst = std::max(worst, noisy_channel(lr, w, h, scale, x, p, range));
     write_plane_rounded<unsigned char, 255>(x, ow, h * scale, ch, c, 1.0, out);
   }
   g_last_residual = worst;

@@ -958,9 +958,26 @@ int main() {
         in[(size_t)y * w + x] =
             (unsigned char)std::max(0.0, std::min(255.0, 90.0 + 50.0 * std::sin(x / 4.0) + 40.0 * std::cos(y / 5.0)));
     std::vector<unsigned char> a((size_t)ow * oh), b((size_t)ow * oh);
-    CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(), 0.4, 9.0, 0.5) == 0);
-    CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, b.data(), 0.4, 9.0, 0.5) == 0);
+    // ABI v10 folded the shot form into the tiled entry; k > 0 selects it.
+    double range[2] = {0.0, 255.0};
+    CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, a.data(), 0.0, range,
+                                    0.4, 9.0, 0.5) == 0);
+    CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, b.data(), 0.0, range,
+                                    0.4, 9.0, 0.5) == 0);
     CHECK(a == b);
+
+    // The degenerate form must reproduce the scalar path exactly: a = 0 makes
+    // the threshold the constant k*sqrt(b), so choosing k and b with
+    // k*sqrt(b) == eps has to match vice_upscale_noisy bit for bit. Folding the
+    // two entries therefore lost no mode.
+    {
+      const double eps0 = 2.0, b0 = 16.0, k0 = eps0 / std::sqrt(b0);
+      std::vector<unsigned char> scalar((size_t)ow * oh), degenerate((size_t)ow * oh);
+      CHECK(vice_upscale_noisy(in.data(), w, h, CH, s, scalar.data(), eps0) == 0);
+      CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, degenerate.data(), 0.0, range,
+                                      0.0, b0, k0) == 0);
+      CHECK(scalar == degenerate);
+    }
     // The waiver still applies here: sums are not pinned.
     long err = 0;
     for (int by = 0; by < h; by++)
@@ -973,16 +990,17 @@ int main() {
         if (std::labs(d) > err) err = std::labs(d);
       }
     CHECK(err > 0);
-    CHECK(vice_upscale_noisy_shot(nullptr, w, h, CH, s, a.data(), 0.4, 9.0, 0.5) == -1);
-    CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(), -1.0, 9.0, 0.5) == -1);
-    CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(), 0.4, 9.0, 0.0) == -1);
-    // Same finiteness rule on the shot-noise parameters.
-    CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(),
-                                  std::numeric_limits<double>::quiet_NaN(), 9.0, 0.5) == -1);
-    CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(), 0.4,
-                                  std::numeric_limits<double>::quiet_NaN(), 0.5) == -1);
-    CHECK(vice_upscale_noisy_shot(in.data(), w, h, CH, s, a.data(), 0.4, 9.0,
-                                  std::numeric_limits<double>::quiet_NaN()) == -1);
+    CHECK(vice_upscale_ranged_noisy(nullptr, w, h, CH, s, a.data(), 0.0, range, 0.4, 9.0, 0.5) == -1);
+    CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, a.data(), 0.0, nullptr, 0.4, 9.0, 0.5) == -1);
+    CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, a.data(), 0.0, range, -1.0, 9.0, 0.5) == -1);
+    CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, a.data(), 0.0, range, 0.4, 9.0, -0.5) == -1);
+    // Same finiteness rule on every parameter, used or not: a NaN smuggled into
+    // the branch a caller did not select must still be refused.
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, a.data(), nan, range, 0.4, 9.0, 0.5) == -1);
+    CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, a.data(), 0.0, range, nan, 9.0, 0.5) == -1);
+    CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, a.data(), 0.0, range, 0.4, nan, 0.5) == -1);
+    CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, a.data(), 0.0, range, 0.4, 9.0, nan) == -1);
   }
 
   // ABI v10: tiled noise tolerance must stitch exactly against a whole-image
@@ -1020,7 +1038,8 @@ int main() {
         for (int c = 0; c < CH; c++)
           tile[((size_t)y * tw + x) * CH + c] = in[((size_t)y * w + (px0 + x)) * CH + c];
     std::vector<unsigned char> tileOut((size_t)tow * oh * CH);
-    CHECK(vice_upscale_ranged_noisy(tile.data(), tw, h, CH, s, tileOut.data(), eps, range) == 0);
+    CHECK(vice_upscale_ranged_noisy(tile.data(), tw, h, CH, s, tileOut.data(), eps, range,
+                                     0.0, 0.0, 0.0) == 0);
 
     long mism = 0;
     for (int y = 0; y < oh; y++)
@@ -1031,10 +1050,13 @@ int main() {
             mism++;
     std::printf("info: tiled noisy vs whole-image mismatches=%ld\n", mism);
     CHECK(mism == 0);
-    CHECK(vice_upscale_ranged_noisy(tile.data(), tw, h, CH, 5, tileOut.data(), eps, range) == -1);
-    CHECK(vice_upscale_ranged_noisy(tile.data(), tw, h, CH, s, tileOut.data(), -1.0, range) == -1);
+    CHECK(vice_upscale_ranged_noisy(tile.data(), tw, h, CH, 5, tileOut.data(), eps, range,
+                                     0.0, 0.0, 0.0) == -1);
+    CHECK(vice_upscale_ranged_noisy(tile.data(), tw, h, CH, s, tileOut.data(), -1.0, range,
+                                     0.0, 0.0, 0.0) == -1);
     CHECK(vice_upscale_ranged_noisy(tile.data(), tw, h, CH, s, tileOut.data(),
-                                    std::numeric_limits<double>::quiet_NaN(), range) == -1);
+                                    std::numeric_limits<double>::quiet_NaN(), range,
+                                    0.0, 0.0, 0.0) == -1);
     // 16-bit sibling: same boundary rule, same rejection.
     std::vector<unsigned short> in16((size_t)w * h * CH);
     for (size_t i = 0; i < in16.size(); i++) in16[i] = (unsigned short)((i * 37) & 65535);

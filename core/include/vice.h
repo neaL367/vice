@@ -96,19 +96,25 @@ int vice_upscale_noisy(const uint8_t* in, int w, int h, int ch, int scale,
 int vice_upscale_noisy_u16(const uint16_t* in, int w, int h, int ch, int scale,
                            uint16_t* out, double eps);
 
-/* ABI v9: signal-dependent noise tolerance. eps is not one number in a real
- * frame -- shot noise grows with signal -- so this thresholds by
- * eps(y) = k * sqrt(a*y + b) per sample (y in 0..255 levels, k typically 0.5).
- * Same waiver as vice_upscale_noisy: no exact block sums. */
-int vice_upscale_noisy_shot(const uint8_t* in, int w, int h, int ch, int scale,
-                            uint8_t* out, double a, double b, double k);
-
 /* ABI v10: tiled noise tolerance. Same waiver as vice_upscale_noisy, with the
  * ranged contract: clamp_lo_hi is the GLOBAL per-channel range (2 x ch doubles,
  * byte units) so tiles reconstruct exactly as they would whole-image. Scales
- * 2, 3, 4. */
+ * 2, 3, 4.
+ *
+ * shot_a/shot_b/shot_k select the signal-dependent threshold instead of the
+ * scalar eps: eps(y) = k*sqrt(a*y + b) per sample (y in 0..255 levels), the
+ * shape real sensor noise has, since shot noise grows with signal. Pass k = 0
+ * for the scalar form. The scalar case is exactly what a = 0, b = (eps/k)^2
+ * produced through the old standalone shot entry, so folding the two removed a
+ * duplicate path without losing a mode.
+ *
+ * This used to be two entries (vice_upscale_noisy_shot for whole-image, this
+ * one for tiles); neither the studio nor any gate ever called the shot one, so
+ * a whole-image-only shot mode was unreachable while its tiled form did not
+ * exist. One entry, both shapes, both covered. */
 int vice_upscale_ranged_noisy(const uint8_t* in, int w, int h, int ch, int scale,
-                              uint8_t* out, double eps, const double* clamp_lo_hi);
+                              uint8_t* out, double eps, const double* clamp_lo_hi,
+                              double shot_a, double shot_b, double shot_k);
 
 /* RMS forward residual ‖DHx−y‖ of the last vice_upscale* call, in levels
  * (shared by the 8-bit and 16-bit paths). */

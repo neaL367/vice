@@ -194,7 +194,8 @@ export async function upscaleTile(
     const rc: number =
       eps === undefined
         ? c._vice_upscale_ranged(pin, pw, ph, 4, scale, pout, prange)
-        : c._vice_upscale_ranged_noisy(pin, pw, ph, 4, scale, pout, eps, prange);
+        // zeros for the shot parameters: the studio uses the scalar eps form
+        : c._vice_upscale_ranged_noisy(pin, pw, ph, 4, scale, pout, eps, prange, 0, 0, 0);
     if (rc !== 0) throw new Error(`tile reconstruction failed: ${rc}`);
     const residual: number = c._vice_last_residual();
 

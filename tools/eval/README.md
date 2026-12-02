@@ -187,12 +187,12 @@ So the mode pays only where it is needed — genuinely noisy frames — and the 
 eps tracks the noise level rather than sitting at a fixed value. That is the
 argument for taking it from EXIF ISO instead of a constant.
 
-### Signal-dependent threshold (ABI v9)
+### Signal-dependent threshold (ABI v9, folded into v10)
 
-`vice_upscale_noisy_shot` takes eps(y) = k·sqrt(a·y + b) instead of one number,
-matching how shot noise actually varies across a frame. Measured against a fixed
-eps that is *tuned per scenario* (an oracle — the fair test for the mechanism,
-not for the product):
+Passing shot_k > 0 to `vice_upscale_ranged_noisy` selects eps(y) = k·sqrt(a·y + b)
+instead of one number, matching how shot noise actually varies across a frame;
+k = 0 gives the scalar form. Measured against a fixed eps that is *tuned per
+scenario* (an oracle — the fair test for the mechanism, not for the product):
 
 | shot sigma | best fixed eps | adaptive k=0.5 |
 |---|---|---|
@@ -202,8 +202,15 @@ not for the product):
 It is marginally better, and clearly better than a fixed eps that was *not*
 retuned (a single ε=4 across both cases gives +0.251/+0.439). The honest read:
 adaptive wins on robustness across the ISO range, not on peak quality, and it
-needs a sensor model (a, b) that is harder to obtain than a scalar. So it ships
-as an available, tested entry — the studio's shipped path still uses the scalar.
+needs a sensor model (a, b) that is harder to obtain than a scalar. So it is
+available and tested, but the studio's shipped path still uses the scalar.
+
+It used to be its own entry, `vice_upscale_noisy_shot`, whole-image only. No
+caller in the studio and no gate ever invoked it, and it had no tiled form, so
+the mode was unreachable in one shape and missing in the other. Folding it into
+the tiled entry removed the dead entry and closed the gap; a native test pins
+that the degenerate form (a = 0, k = eps/sqrt(b)) reproduces the scalar path
+bit for bit, so nothing was lost by merging.
 
 ## ISO calibration (noise path)
 

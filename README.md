@@ -62,10 +62,13 @@ box projection) → integer-exact block quantization.
   **+0.29 dB** at σ 8 uniform noise and **+0.22/+0.48 dB** under realistic
   shot noise (σ 3→10 and σ 4.5→15), −0.03 dB when enabled with ε=0, and
   −0.19 dB if the level is over-declared. Mild noise (σ≈2.5) gains nothing,
-  which is why the mode only arms from ISO 800. A signal-dependent form
-  (`vice_upscale_noisy_shot`, ε(y) = k·√(a·y+b)) is implemented and gated but
+  which is why the mode only arms from ISO 800. The engine also carries a
+  signal-dependent threshold ε(y) = k·√(a·y+b), selected by passing shot_k > 0
+  to `vice_upscale_ranged_noisy` (k = 0 gives the scalar form). It is gated but
   not the shipped default: it measures +0.260/+0.487 dB against a per-image
-  tuned constant, i.e. robustness across ISO rather than a higher ceiling.
+  tuned constant, i.e. robustness across ISO rather than a higher ceiling. It
+  used to be a separate whole-image-only entry that nothing called and that had
+  no tiled form; folding it into the tiled entry gave it both shapes.
   The studio never arms the mode by itself — with the constant still
   uncalibrated, an automatic switch could cost fidelity on a clean frame — and
   the dock states the ε it would apply before you turn it on. Large frames tile

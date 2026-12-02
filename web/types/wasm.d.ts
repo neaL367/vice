@@ -56,19 +56,9 @@ export interface ViceCore {
     outPtr: number,
     eps: number,
   ) => number;
-  // ABI v9: signal-dependent noise tolerance, eps(y) = k*sqrt(a*y + b).
-  readonly _vice_upscale_noisy_shot: (
-    inPtr: number,
-    w: number,
-    h: number,
-    ch: number,
-    scale: number,
-    outPtr: number,
-    a: number,
-    b: number,
-    k: number,
-  ) => number;
   // ABI v10: tiled noise tolerance (global clamp range, byte units).
+  // shot_k > 0 selects the signal-dependent threshold eps(y) = k*sqrt(a*y+b);
+  // shot_k == 0 uses the scalar eps. Pass zeros for the scalar form.
   readonly _vice_upscale_ranged_noisy: (
     inPtr: number,
     w: number,
@@ -78,6 +68,9 @@ export interface ViceCore {
     outPtr: number,
     eps: number,
     clampLoHiPtr: number,
+    shotA: number,
+    shotB: number,
+    shotK: number,
   ) => number;
   readonly _vice_upscale_progressive: (
     inPtr: number,
