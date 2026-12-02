@@ -1,36 +1,40 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Vice — studio
 
-## Getting Started
+The Next.js 16 studio for the Vice engine. Product documentation lives in the
+[repository README](../README.md); this file covers only working on the app.
 
-First, run the development server:
+## Run
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+bun install
+bun run dev          # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The engine is a committed WebAssembly build in `public/wasm` (there is no emsdk
+on the deploy target), loaded at runtime by `lib/engine.ts` inside a Web Worker.
+If you change anything under `core/`, rebuild it and commit both artifacts:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+../core/wasm-build.ps1        # or ../core/wasm-build.sh
+node ../tools/wasm/parity.mjs # fails if the binary no longer matches core/src
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Check
 
-## Learn More
+```bash
+bun run lint                  # ESLint (includes the React hooks rules)
+bunx tsc --noEmit             # types
+bun run build                 # production build + service-worker precache
+bunx playwright test          # e2e; serve a fresh `bun run build` first
+```
 
-To learn more about Next.js, take a look at the following resources:
+Playwright reuses an existing server on port 3102, so a stale `next start` from
+an earlier session can silently serve old chunks. Kill it if a run hangs with no
+test output.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Layout
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `app/` — PWA shell, manifest, service-worker registration.
+- `features/studio/` — the workspace: job state machine, controls, viewport.
+- `lib/` — engine wrapper (WASM, tiling, memory model), PNG I/O, EXIF, verify.
+- `workers/vice.worker.ts` — message protocol; one WASM core per worker.

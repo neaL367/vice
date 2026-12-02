@@ -105,6 +105,12 @@ A single-surface comparison workspace:
   because that path waives the guarantee on purpose.
 - **Interactive inspection:** Drag the divider to reveal original vs enlarged,
   zoom and pan freely with high-DPI canvas rendering.
+- **Measured memory ceiling.** The studio refuses a job by a byte model fitted to
+  measured WASM heap growth, not by a guess: peak tracks float64 HR planes, so it
+  depends on scale (3.5 / 7.2 / 8.7 / 10.3 planes per HR pixel at 2/3/4/8×) and
+  barely on channel count — 512² at 8× needs ~1.3 GB whether the image is RGBA or
+  grayscale. A 768 MB ceiling therefore caps 8× at 384 px on the long side;
+  `tools/wasm/mem-check.mjs` re-measures the model and fails if it under-counts.
 - **Control & cancellation:** Scale toggles (2×, 3×, 4×, 8×) with instant job
   cancellation to regain control on long runs.
 - **Export options:** Download in lossless **PNG**, high-efficiency **WebP**
@@ -125,7 +131,7 @@ vice/
 │  ├─ falsification.md          # every verdict + 20 killed hypotheses
 │  ├─ ref/                      # zero-dependency TS reference (64 tests)
 │  └─ results/                  # benchmark tables (battery, Kodak, full sets)
-├─ core/              # C++20 engine (ABI 4)
+├─ core/              # C++20 engine (ABI 10)
 │  ├─ include/vice.h            # C ABI: upscale, progressive, ranged, burst, residual
 │  ├─ src/                      # kernels, forward, descriptors, burst,
 │  │                            # regularization, ibp, progressive, color, api
@@ -144,12 +150,15 @@ vice/
 ## Verify it yourself
 
 ```bash
-bun test research/ref                    # reference suite (64 tests, pre-commit hook)
+bun run test                             # gate that works on a fresh clone (golden)
+bun run test:ref                         # reference suite (64 tests; needs local research/)
 cmake -S core -B core/build -G "Visual Studio 17 2022" -A x64
 cmake --build core/build --config Release
 ./core/build/Release/vice_tests.exe      # zero warnings, ALL PASS
 powershell -File core/wasm-build.ps1     # or bash core/wasm-build.sh (needs emsdk)
-node tools/wasm/smoke.mjs                # ABI 4 + residual + exact block sums
+node tools/wasm/smoke.mjs                # ABI + residual + exact block sums
+node tools/wasm/parity.mjs               # committed WASM vs native core (pixels + ABI)
+node tools/wasm/mem-check.mjs            # measured heap vs the engine's memory model
 node tools/wasm/tiling-check.mjs         # tiled-vs-whole agreement (bit-exact, inf dB)
 cd web && bun install && bun run lint    # ESLint + TypeScript check
 ```
