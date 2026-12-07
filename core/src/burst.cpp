@@ -95,67 +95,74 @@ ShiftEst estimate_shift(const std::vector<double>& ref, const std::vector<double
   return {-fx, -fy, conf};
 }
 
+BurstRegistration estimate_registration(const std::vector<std::vector<double>>& frames, int lw,
+                                        int lh, int s, double min_confidence) {
+  if (frames.empty()) throw std::invalid_argument("need at least one frame");
+  if (lw <= 0 || lh <= 0) throw std::invalid_argument("bad dims");
+  for (const auto& f : frames)
+    if (f.size() != (size_t)lw * lh) throw std::invalid_argument("frame size mismatch");
+  const auto& ref = frames[0];
+  BurstRegistration out;
+  out.estimated = true;
+  out.shifts.push_back({0.0, 0.0, 1.0});
+  for (size_t k = 1; k < frames.size(); k++)
+    out.shifts.push_back(estimate_shift(ref, frames[k], lw, lh));
+  const std::vector<ShiftEst>& reg = out.shifts;
+
+  out.keep = {0};
+  for (size_t k = 1; k < frames.size(); k++)
+    if (reg[k].confidence >= min_confidence) out.keep.push_back((int)k);
+  if (out.keep.size() >= 2) {
+    double maxShift = 0.0, diff = 0.0;
+    for (int k : out.keep) maxShift = std::max(maxShift, std::fabs(reg[k].dx) + std::fabs(reg[k].dy));
+    // The aliasing trap averages over the KEPT frames only: a rejected frame
+    // must not be able to disable fusion (it used to loop over all frames).
+    for (int k : out.keep) {
+      if (k == 0) continue;
+      for (size_t i = 0; i < ref.size(); i++) diff += std::fabs(frames[k][i] - ref[i]);
+    }
+    diff /= ref.size() * (out.keep.size() - 1);
+    if (maxShift < 0.25 && diff > 0.5) out.keep = {0};
+  }
+  if (out.keep.size() >= 2) {
+    const auto up0 = upsample(ref, lw, lh, s, Kernel::Lanczos3);
+    // Presized gate scratch (the gate runs once per frame; shared buffers).
+    std::vector<double> gate_shift((size_t)lw * s * lh * s);
+    std::vector<double> gate_p((size_t)lw * lh);
+    const auto predErr = [&](double dx, double dy, const std::vector<double>& f) {
+      shift_image(up0, lw * s, lh * s, dx * s, dy * s, gate_shift);
+      box_downsample_into(gate_shift, lw * s, lh * s, s, gate_p);
+      double e = 0.0;
+      for (size_t i = 0; i < gate_p.size(); i++) {
+        const double d = gate_p[i] - f[i];
+        e += d * d;
+      }
+      return e / gate_p.size();
+    };
+    double eEst = 0.0, eZero = 0.0;
+    for (int k : out.keep) {
+      if (k == 0) continue;
+      eEst += predErr(reg[k].dx, reg[k].dy, frames[k]);
+      eZero += predErr(0.0, 0.0, frames[k]);
+    }
+    if (eEst >= eZero) out.keep = {0};
+  }
+  if (out.keep.size() < 2) out.keep = {0};
+  return out;
+}
+
 BurstResult reconstruct_burst(const std::vector<std::vector<double>>& frames, int lw, int lh,
-                              int s, int iters,
-                              const std::vector<std::pair<double, double>>* shifts,
-                              double min_confidence) {
+                              int s, int iters, const BurstRegistration& registration) {
   if (frames.empty()) throw std::invalid_argument("need at least one frame");
   if (lw <= 0 || lh <= 0 || s <= 0 || iters < 0) throw std::invalid_argument("bad dims");
   for (const auto& f : frames)
     if (f.size() != (size_t)lw * lh) throw std::invalid_argument("frame size mismatch");
+  if (registration.shifts.size() != frames.size())
+    throw std::invalid_argument("shift count mismatch");
   const auto& ref = frames[0];
-  std::vector<ShiftEst> reg;
-  reg.reserve(frames.size());
-  if (shifts) {
-    if (shifts->size() != frames.size()) throw std::invalid_argument("shift count mismatch");
-    reg.push_back({0.0, 0.0, 1.0});
-    for (size_t k = 1; k < frames.size(); k++)
-      reg.push_back({(*shifts)[k].first, (*shifts)[k].second, 1.0});
-  } else {
-    reg.push_back({0.0, 0.0, 1.0});
-    for (size_t k = 1; k < frames.size(); k++)
-      reg.push_back(estimate_shift(ref, frames[k], lw, lh));
-  }
-  std::vector<int> use;
-  for (size_t k = 0; k < frames.size(); k++) use.push_back((int)k);
-  if (!shifts) {
-    std::vector<int> kept = {0};
-    for (size_t k = 1; k < frames.size(); k++)
-      if (reg[k].confidence >= min_confidence) kept.push_back((int)k);
-    use = kept;
-    if (use.size() >= 2) {
-      double maxShift = 0.0, diff = 0.0;
-      for (int k : use) maxShift = std::max(maxShift, std::fabs(reg[k].dx) + std::fabs(reg[k].dy));
-      for (size_t k = 1; k < frames.size(); k++)
-        for (size_t i = 0; i < ref.size(); i++) diff += std::fabs(frames[k][i] - ref[i]);
-      diff /= ref.size() * (frames.size() - 1);
-      if (maxShift < 0.25 && diff > 0.5) use = {0};
-    }
-    if (use.size() >= 2) {
-      const auto up0 = upsample(ref, lw, lh, s, Kernel::Lanczos3);
-      // Presized gate scratch (the gate runs once per frame; shared buffers).
-      std::vector<double> gate_shift((size_t)lw * s * lh * s);
-      std::vector<double> gate_p((size_t)lw * lh);
-      const auto predErr = [&](double dx, double dy, const std::vector<double>& f) {
-        shift_image(up0, lw * s, lh * s, dx * s, dy * s, gate_shift);
-        box_downsample_into(gate_shift, lw * s, lh * s, s, gate_p);
-        double e = 0.0;
-        for (size_t i = 0; i < gate_p.size(); i++) {
-          const double d = gate_p[i] - f[i];
-          e += d * d;
-        }
-        return e / gate_p.size();
-      };
-      double eEst = 0.0, eZero = 0.0;
-      for (int k : use) {
-        if (k == 0) continue;
-        eEst += predErr(reg[k].dx, reg[k].dy, frames[k]);
-        eZero += predErr(0.0, 0.0, frames[k]);
-      }
-      if (eEst >= eZero) use = {0};
-    }
-    if (use.size() < 2) use = {0};
-  }
+  const std::vector<ShiftEst>& reg = registration.shifts;
+  std::vector<int> use = registration.keep;
+  if (use.empty()) use = {0};
   double lo = std::numeric_limits<double>::infinity();
   double hi = -std::numeric_limits<double>::infinity();
   for (double v : ref) {
@@ -182,7 +189,7 @@ BurstResult reconstruct_burst(const std::vector<std::vector<double>>& frames, in
   // residual ||shifted(ref) - frame_k|| relative to median residual.
   std::vector<double> weights(use.size(), 1.0);
   double total_weight = 0.0;
-  if (!shifts && use.size() > 1) {
+  if (registration.estimated && use.size() > 1) {
     std::vector<double> residuals(use.size(), 0.0);
     std::vector<double> sorted_residuals;
     std::vector<double> ref_shifted((size_t)lw * lh);

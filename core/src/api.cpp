@@ -540,9 +540,28 @@ int vice_upscale_burst(const unsigned char* const* in, int n, int w, int h, int 
   double worst = 0.0;
   std::vector<double> blk(static_cast<size_t>(scale) * scale);
   std::vector<unsigned char> qblk(static_cast<size_t>(scale) * scale);
-  std::vector<std::pair<double, double>> oracle;
-  if (shifts_or_null)
-    for (int k = 0; k < n; k++) oracle.emplace_back(shifts_or_null[(size_t)k * 2], shifts_or_null[(size_t)k * 2 + 1]);
+  // Registration is a property of the scene, not of a channel: estimate it once
+  // on luma (or the single plane for grayscale) and fuse every channel with the
+  // same shifts and kept set. Oracle shifts (probes) skip estimation entirely.
+  vice::BurstRegistration registration;
+  if (shifts_or_null) {
+    registration.shifts.push_back({0.0, 0.0, 1.0});
+    for (int k = 1; k < n; k++)
+      registration.shifts.push_back(
+          {shifts_or_null[(size_t)k * 2], shifts_or_null[(size_t)k * 2 + 1], 1.0});
+    for (int k = 0; k < n; k++) registration.keep.push_back(k);
+    registration.estimated = false;
+  } else {
+    std::vector<std::vector<double>> luma((size_t)n, std::vector<double>((size_t)w * h));
+    for (int k = 0; k < n; k++)
+      for (int i = 0; i < w * h; i++) {
+        const size_t base = (size_t)i * ch;
+        const unsigned char* px = &in[k][base];
+        luma[(size_t)k][(size_t)i] =
+            ch == 1 ? px[0] : 0.299 * px[0] + 0.587 * px[1] + 0.114 * px[2];
+      }
+    registration = vice::estimate_registration(luma, w, h, scale, 0.05);
+  }
   // Reference frame drives quantization targets (block sums match frame 0).
   std::vector<double> lr0(static_cast<size_t>(w) * h);
   for (int c = 0; c < ch; c++) {
@@ -550,8 +569,7 @@ int vice_upscale_burst(const unsigned char* const* in, int n, int w, int h, int 
     for (int k = 0; k < n; k++)
       for (int i = 0; i < w * h; i++) frames[(size_t)k][(size_t)i] = in[k][(size_t)i * ch + c];
     for (int i = 0; i < w * h; i++) lr0[(size_t)i] = in[0][(size_t)i * ch + c];
-    auto b = vice::reconstruct_burst(frames, w, h, scale, VICE_ITERS,
-                                     shifts_or_null ? &oracle : nullptr, 0.05);
+    auto b = vice::reconstruct_burst(frames, w, h, scale, VICE_ITERS, registration);
     worst = std::max(worst, b.residual_vs_ref);
     for (int by = 0; by < h; by++)
       for (int bx = 0; bx < w; bx++) {

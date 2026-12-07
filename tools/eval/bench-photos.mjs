@@ -46,6 +46,10 @@ const UPDATE = argv.includes("--update");
 const VERBOSE = argv.includes("--verbose");
 const BASELINES_MODE = argv.includes("--baselines");
 const scalesArg = argv.indexOf("--scales");
+if (scalesArg >= 0 && !/^\d+(,\d+)*$/.test(argv[scalesArg + 1] ?? "")) {
+  console.error("--scales needs a comma-separated list, e.g. --scales 2,4");
+  process.exit(2);
+}
 const SCALES = scalesArg >= 0 ? argv[scalesArg + 1].split(",").map(Number) : [2, 4];
 
 function readPNG(file) {
@@ -411,8 +415,22 @@ console.log("mean PSNR " + summary.psnr.toFixed(3) + " dB | edge " + summary.edg
   " dB | ringing " + summary.ringing.toFixed(3) + " levels/px | SSIM " + summary.ssim.toFixed(4));
 
 if (UPDATE) {
-  fs.writeFileSync(BASELINES, JSON.stringify({ tolerance: TOLERANCE_DB, scales: SCALES, cases: results }, null, 2) + "\n");
-  console.log("baselines written: " + path.relative(ROOT, BASELINES));
+  // Merge instead of overwrite: `--update --scales 2` must not delete the
+  // 4x baselines it never measured.
+  const prev = fs.existsSync(BASELINES)
+    ? JSON.parse(fs.readFileSync(BASELINES, "utf8"))
+    : { cases: {} };
+  const merged = {
+    tolerance: TOLERANCE_DB,
+    scales: SCALES,
+    cases: { ...prev.cases, ...results },
+  };
+  fs.writeFileSync(BASELINES, JSON.stringify(merged, null, 2) + "\n");
+  const kept = Object.keys(prev.cases ?? {}).filter((k) => !(k in results));
+  console.log(
+    "baselines written: " + path.relative(ROOT, BASELINES) +
+      (kept.length ? " (kept " + kept.length + " unmeasured case(s))" : ""),
+  );
   process.exit(0);
 }
 
@@ -422,9 +440,21 @@ if (!fs.existsSync(BASELINES)) {
 }
 const base = JSON.parse(fs.readFileSync(BASELINES, "utf8"));
 let failures = 0;
+// A tolerance change is a deliberate policy change: comparing new numbers to
+// old baselines under a silently different bar is not a measurement.
+if (base.tolerance !== undefined && base.tolerance !== TOLERANCE_DB) {
+  console.log("FAIL baseline tolerance " + base.tolerance + " != current " + TOLERANCE_DB + " - re-baseline deliberately");
+  failures++;
+}
 for (const [key, got] of Object.entries(results)) {
   const want = base.cases[key];
-  if (!want) { console.log("NEW  " + key); continue; }
+  if (!want) {
+    // A partial corpus or a different scale set must not leave the gate green
+    // while checking less than it claims.
+    console.log("FAIL " + key + " (no baseline - run --update)");
+    failures++;
+    continue;
+  }
   const dP = got.psnr - want.psnr;
   const dR = got.ringing - want.ringing;
   const dS = want.ssim === undefined ? 0 : got.ssim - want.ssim;
@@ -436,6 +466,11 @@ for (const [key, got] of Object.entries(results)) {
       "  dRing " + dR.toFixed(3) + "  sumErr " + got.sumError);
   }
 }
-for (const key of Object.keys(base.cases)) if (!(key in results)) console.log("MISSING " + key);
+for (const key of Object.keys(base.cases)) {
+  if (!(key in results)) {
+    console.log("FAIL MISSING " + key + " (baselined but not measured this run)");
+    failures++;
+  }
+}
 console.log(failures ? failures + " case(s) regressed" : "all " + checked + " cases within tolerance");
 process.exit(failures ? 1 : 0);

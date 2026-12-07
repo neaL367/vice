@@ -343,8 +343,10 @@ int main() {
     for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) hr[(size_t)y * 64 + x] = x < 32 ? 0.0 : 255.0;
     auto lr0 = vice::box_downsample(hr, 64, 64, 2);
     auto lr1 = vice::box_downsample(vice::shift_image(hr, 64, 64, 1.0, 0.0), 64, 64, 2);
-    auto b1 = vice::reconstruct_burst({lr0, lr1}, 32, 32, 2, 4, nullptr, 0.05);
-    auto b2 = vice::reconstruct_burst({lr0, lr1}, 32, 32, 2, 4, nullptr, 0.05);
+    auto b1 = vice::reconstruct_burst({lr0, lr1}, 32, 32, 2, 4,
+                                      vice::estimate_registration({lr0, lr1}, 32, 32, 2, 0.05));
+    auto b2 = vice::reconstruct_burst({lr0, lr1}, 32, 32, 2, 4,
+                                      vice::estimate_registration({lr0, lr1}, 32, 32, 2, 0.05));
     CHECK(b1.x == b2.x);
     CHECK(b1.residual_vs_ref < 1e-5);
     // Periodic stripes: ambiguous → fallback to reference alone.
@@ -352,7 +354,8 @@ int main() {
     for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) per[(size_t)y * 64 + x] = ((x >> 2) & 1) ? 0.0 : 255.0;
     auto p0 = vice::box_downsample(per, 64, 64, 2);
     auto p1 = vice::box_downsample(vice::shift_image(per, 64, 64, 1.0, 0.0), 64, 64, 2);
-    auto bp = vice::reconstruct_burst({p0, p1}, 32, 32, 2, 4, nullptr, 0.05);
+    auto bp = vice::reconstruct_burst({p0, p1}, 32, 32, 2, 4,
+                                      vice::estimate_registration({p0, p1}, 32, 32, 2, 0.05));
     CHECK(bp.kept == std::vector<int>({0}));
     // API smoke: 2-frame burst bytes + oracle shifts path.
     std::vector<unsigned char> in0(8 * 8, 100), in1(8 * 8, 100);

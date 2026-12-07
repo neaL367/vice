@@ -32,10 +32,12 @@ let failed = 0;
 for (const { label, w, h, ch, scale } of CASES) {
   const core = await createCore(); // fresh instance: growth is attributable
   const px = new Uint8Array(w * h * ch).map((_, i) => (i * 37) & 255);
+  // Sample the heap BEFORE any allocation: the I/O buffers are part of what the
+  // shipped estimate must cover, so they must be part of what is measured.
+  const before = core.HEAPU8.length;
   const pin = core._malloc(px.length);
   core.HEAPU8.set(px, pin);
   const pout = core._malloc(w * scale * h * scale * ch);
-  const before = core.HEAPU8.length;
   const rc =
     scale === 8
       ? core._vice_upscale_progressive(pin, w, h, ch, scale, pout)
@@ -71,6 +73,8 @@ for (const scale of [2, 3, 4]) {
   const h = PADDED_TILE;
   const ch = 4;
   const px = new Uint8Array(w * h * ch).map((_, i) => (i * 37) & 255);
+  // Before any allocation, as above: I/O counts toward the measured peak.
+  const before = core.HEAPU8.length;
   const pin = core._malloc(px.length);
   core.HEAPU8.set(px, pin);
   const pout = core._malloc(w * scale * h * scale * ch);
@@ -87,7 +91,6 @@ for (const scale of [2, 3, 4]) {
     dv.setFloat64(c * 2 * 8, lo, true);
     dv.setFloat64((c * 2 + 1) * 8, hi, true);
   }
-  const before = core.HEAPU8.length;
   const rc = core._vice_upscale_ranged(pin, w, h, ch, scale, pout, pr);
   const grown = core.HEAPU8.length - before;
   core._free(pin);

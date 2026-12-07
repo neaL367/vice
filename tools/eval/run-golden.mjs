@@ -213,10 +213,22 @@ for (const tc of CASES) {
     continue;
   }
 
-  // Regression check
+  // Regression check. A missing baseline is a FAILURE, not a skip: a partial
+  // baselines.json used to make the whole gate pass while checking nothing.
   const base = baselines[id];
   if (!base) {
-    console.log(`SKIP ${id} (no baseline — run --update first)`);
+    console.log(`FAIL ${id} (no baseline - run --update first)`);
+    anyFail = true;
+    continue;
+  }
+  // The stored metadata must describe THIS case; otherwise the PSNR is compared
+  // against a run of a different geometry and the check is meaningless.
+  if (base.scale !== scale || base.w !== w || base.h !== h || base.ch !== ch) {
+    console.log(
+      `FAIL ${id} baseline metadata mismatch: stored ${base.w}x${base.h} ch${base.ch} ${base.scale}x, ` +
+        `case is ${w}x${h} ch${ch} ${scale}x (run --update)`,
+    );
+    anyFail = true;
     continue;
   }
 

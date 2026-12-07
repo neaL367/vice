@@ -15,9 +15,15 @@ struct FilterTap {
   double wt;
 };
 
+// Capacity of one span: the widest supported kernel (Lanczos-3, radius 3) has
+// at most 6 non-zero taps, so 16 is generous headroom. Writes are bounds-checked
+// in make_upsample_plan, so a future wider kernel fails loudly instead of
+// silently corrupting the next span.
+inline constexpr int kMaxFilterTaps = 16;
+
 struct FilterSpan {
-  int count;
-  FilterTap taps[16];
+  int count = 0;
+  FilterTap taps[kMaxFilterTaps];
 };
 
 struct UpsamplePlan {

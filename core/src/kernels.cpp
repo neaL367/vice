@@ -1,5 +1,6 @@
 #include "kernels.h"
 #include <cmath>
+#include <stdexcept>
 
 namespace vice {
 
@@ -100,6 +101,8 @@ UpsamplePlan make_upsample_plan(int w, int h, int s, Kernel k) {
       for (int ix = min_ix; ix <= max_ix; ix++) {
         const double wt = kernel_weight(k, c - ix);
         if (wt == 0.0) continue;
+        if (span.count >= kMaxFilterTaps)
+          throw std::overflow_error("kernel support exceeds FilterSpan capacity");
         span.taps[span.count++] = {edge_idx(ix, w), wt / wsum};
       }
     }
@@ -121,6 +124,8 @@ UpsamplePlan make_upsample_plan(int w, int h, int s, Kernel k) {
       for (int iy = min_iy; iy <= max_iy; iy++) {
         const double wt = kernel_weight(k, c - iy);
         if (wt == 0.0) continue;
+        if (span.count >= kMaxFilterTaps)
+          throw std::overflow_error("kernel support exceeds FilterSpan capacity");
         span.taps[span.count++] = {edge_idx(iy, h), wt / wsum};
       }
     }
