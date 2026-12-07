@@ -9,9 +9,19 @@ double sinc(double x) {
   const double px = M_PI * x;
   return std::sin(px) / px;
 }
+// Whole-sample-symmetric mirror, total for every i and every n >= 1.
+//
+// The old two-branch form only folded once: for a width-2 image and Lanczos-3
+// support it could return -1 or 3, i.e. an out-of-bounds tap index, and a
+// width-1 image sent every negative tap to a positive index. Reducing modulo
+// the mirror period first makes repeated folds exact, and n == 1 maps to the
+// only valid index instead of arithmetic that assumes n >= 2.
 int edge_idx(int i, int n) {
-  if (i < 0) return -i;
-  if (i >= n) return 2 * n - 2 - i;
+  if (n <= 1) return 0;
+  const int period = 2 * n - 2;
+  i %= period;
+  if (i < 0) i += period;
+  if (i >= n) i = period - i;
   return i;
 }
 }  // namespace

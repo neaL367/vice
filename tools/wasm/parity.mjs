@@ -21,9 +21,12 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import createCore from "../../web/public/wasm/core.js";
 
-const ROOT = new URL("../..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+// fileURLToPath, not URL.pathname: pathname is percent-encoded and keeps the
+// leading slash on Windows, so a checkout path containing spaces would break.
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 // VICE_NATIVE_CLI lets a reviewer point the guard at any native binary (used to
 // prove the pixel half actually trips on a changed engine, not just passes).
 const CLI = process.env.VICE_NATIVE_CLI || join(ROOT, "core/build/Release/vice_upscale.exe");

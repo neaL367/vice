@@ -8,16 +8,7 @@ OUT="$ROOT/web/public/wasm"
 mkdir -p "$OUT"
 em++ -O3 -msimd128 -flto -std=c++20 \
   -I "$ROOT/core/include" \
-  "$ROOT/core/src/kernels.cpp" \
-  "$ROOT/core/src/forward.cpp" \
-  "$ROOT/core/src/descriptors.cpp" \
-  "$ROOT/core/src/regularization.cpp" \
-  "$ROOT/core/src/ibp.cpp" \
-  "$ROOT/core/src/noisy.cpp" \
-  "$ROOT/core/src/progressive.cpp" \
-  "$ROOT/core/src/burst.cpp" \
-  "$ROOT/core/src/color.cpp" \
-  "$ROOT/core/src/api.cpp" \
+  "$ROOT/core/src/"*.cpp \
   "$ROOT/tools/wasm/entry.cpp" \
   -s MODULARIZE=1 \
   -s EXPORT_ES6=1 \

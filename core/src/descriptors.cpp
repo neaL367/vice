@@ -23,8 +23,13 @@ DescFields compute_descriptors(const std::vector<double>& d, int w, int h) {
     for (int x = 0; x < w; x++) {
       const int xm = x > 0 ? x - 1 : x, xp = x < w - 1 ? x + 1 : x;
       const int ym = y > 0 ? y - 1 : y, yp = y < h - 1 ? y + 1 : y;
-      gx[(size_t)y * w + x] = (d[(size_t)y * w + xp] - d[(size_t)y * w + xm]) / (xp - xm);
-      gy[(size_t)y * w + x] = (d[(size_t)yp * w + x] - d[(size_t)ym * w + x]) / (yp - ym);
+      const int dx = xp - xm, dy = yp - ym;
+      // A 1-pixel dimension has no neighbor on that axis: the span is zero and
+      // dividing by it produced NaN, which then poisoned the regularization
+      // maps and reached a NaN -> int cast in the quantizer (UB). The central
+      // difference of a constant axis is 0 by definition.
+      gx[(size_t)y * w + x] = dx ? (d[(size_t)y * w + xp] - d[(size_t)y * w + xm]) / dx : 0.0;
+      gy[(size_t)y * w + x] = dy ? (d[(size_t)yp * w + x] - d[(size_t)ym * w + x]) / dy : 0.0;
     }
   for (int y = 0; y < h; y++)
     for (int x = 0; x < w; x++) {
@@ -62,16 +67,6 @@ DescFields compute_descriptors(const std::vector<double>& d, int w, int h) {
       f.hi[i] = mx;
     }
   return f;
-}
-
-double sample_field(const std::vector<double>& f, int lw, int lh, int hx, int hy, int s) {
-  const double cx = (hx + 0.5) / s - 0.5;
-  const double cy = (hy + 0.5) / s - 0.5;
-  const int x0 = (int)std::floor(cx), y0 = (int)std::floor(cy);
-  const double fx = cx - x0, fy = cy - y0;
-  auto at = [&](int x, int y) { return f[(size_t)clamp_i(y, lh) * lw + clamp_i(x, lw)]; };
-  return at(x0, y0) * (1 - fx) * (1 - fy) + at(x0 + 1, y0) * fx * (1 - fy) +
-         at(x0, y0 + 1) * (1 - fx) * fy + at(x0 + 1, y0 + 1) * fx * fy;
 }
 
 ArtifactStats analyze_artifacts(const std::vector<double>& lr, int w, int h) {

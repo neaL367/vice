@@ -1,4 +1,5 @@
 #include "vice.h"
+#include <climits>
 #include <cmath>
 #include <vector>
 #include "burst.h"
@@ -9,7 +10,10 @@
 #include "progressive.h"
 
 namespace {
-double g_last_residual = -1.0;
+// Per-thread: the engine keeps no other mutable state, so making the residual
+// slot thread-local makes concurrent renders on separate threads independent
+// (the previous plain global was the documented thread-unsafety).
+thread_local double g_last_residual = -1.0;
 
 // Product deblock policy (H10): OFF by default.
 // Measured 2026-11 on the 24-image Kodak corpus (tools/eval/bench-photos.mjs):
@@ -20,8 +24,6 @@ double g_last_residual = -1.0;
 // so every pass it takes is currently a small loss. The machinery stays wired
 // for experiments: eta3 > 0 re-enables it unchanged.
 constexpr double kDeblockEta3 = 0.0;
-
-double clamp_byte(double v) { return v < 0.0 ? 0.0 : v > 255.0 ? 255.0 : v; }
 
 // Clamp to a sample domain expressed as its maximum. Both depths route through
 // this so a quantiser never carries its own copy of the bounds.
@@ -34,6 +36,23 @@ double clamp_sample(double v) {
 // an inverted range would otherwise poison clamp+project silently.
 bool valid_range(double lo, double hi) {
   return std::isfinite(lo) && std::isfinite(hi) && lo <= hi;
+}
+
+// Output dimensions are computed in int (ow = w * scale, and the per-pixel
+// loops index with int products). A width/height that overflows that range is
+// a caller bug that would otherwise be signed-overflow UB before any allocation
+// could fail, so it is rejected at the boundary.
+//
+// scale is checked before dividing: entries call this before their scale-set
+// check, and INT_MAX / 0 is integer division by zero.
+bool dims_fit_int(int w, int h, int scale) {
+  if (w <= 0 || h <= 0 || scale <= 0) return false;
+  if (w > INT_MAX / scale || h > INT_MAX / scale) return false;
+  // The per-pixel loops index with int products of the full geometry, so the
+  // source area and the scaled area must both fit as well (a cast to size_t
+  // outside the expression does not make the expression itself safe).
+  const long long lw = w, lh = h, s = scale;
+  return lw * lh <= INT_MAX && lw * lh * s * s <= INT_MAX;
 }
 
 // Noise-level guard. Sign alone is not enough: NaN fails every comparison in
@@ -68,7 +87,11 @@ void quantize_exact(const double* blk, int s, double target, Sample* out) {
   }
   long sum = 0;
   for (int i = 0; i < n; i++) {
-    const double c = clamp_sample<MAXV>(blk[i]);
+    double c = clamp_sample<MAXV>(blk[i]);
+    // Defensive: a non-finite estimate must never reach the float->int cast
+    // below (that conversion is UB). Upstream now guarantees finite planes,
+    // but this is the last gate before the cast.
+    if (!std::isfinite(c)) c = 0.0;
     int q = static_cast<int>(std::floor(c + 0.5));
     if (q < 0) q = 0;
     if (q > MAXV) q = MAXV;
@@ -218,7 +241,7 @@ double upscale_channel_u16(const std::vector<double>& lr, const unsigned short* 
 }  // namespace
 
 int vice_upscale(const unsigned char* in, int w, int h, int ch, int scale, unsigned char* out) {
-  if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
+  if (!in || !out || !dims_fit_int(w, h, scale) || (ch != 1 && ch != 3 && ch != 4) ||
       (scale != 2 && scale != 3 && scale != 4))
     return -1;
   const int ow = w * scale;
@@ -243,7 +266,7 @@ int vice_upscale(const unsigned char* in, int w, int h, int ch, int scale, unsig
 // 2->4 and 2->4->8, same as the 8-bit path).
 int vice_upscale_u16(const unsigned short* in, int w, int h, int ch, int scale,
                      unsigned short* out) {
-  if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
+  if (!in || !out || !dims_fit_int(w, h, scale) || (ch != 1 && ch != 3 && ch != 4) ||
       (scale != 2 && scale != 3 && scale != 4 && scale != 8))
     return -1;
   const int ow = w * scale;
@@ -263,7 +286,7 @@ int vice_upscale_u16(const unsigned short* in, int w, int h, int ch, int scale,
 // units) so tiles stitch bit-exactly against a whole-image run.
 int vice_upscale_ranged_u16(const unsigned short* in, int w, int h, int ch, int scale,
                             unsigned short* out, const double* clamp_lo_hi) {
-  if (!in || !out || !clamp_lo_hi || w <= 0 || h <= 0 ||
+  if (!in || !out || !clamp_lo_hi || !dims_fit_int(w, h, scale) ||
       (ch != 1 && ch != 3 && ch != 4) || (scale != 2 && scale != 3 && scale != 4))
     return -1;
   for (int c = 0; c < ch; c++)
@@ -319,7 +342,8 @@ void write_plane_rounded(const std::vector<double>& x, int ow, int oh, int ch, i
   for (int y = 0; y < oh; y++) {
     const size_t row = static_cast<size_t>(y) * ow;
     for (int x2 = 0; x2 < ow; x2++) {
-      const double v = x[row + x2] * gain;
+      double v = x[row + x2] * gain;
+      if (!std::isfinite(v)) v = 0.0;
       const int q = static_cast<int>(std::floor(v + 0.5));
       out[(row + x2) * ch + c] = static_cast<Sample>(q < 0 ? 0 : q > MAXV ? MAXV : q);
     }
@@ -355,7 +379,7 @@ int vice_upscale_noisy(const unsigned char* in, int w, int h, int ch, int scale,
   // Finiteness, not just sign: a NaN eps makes every comparison in the
   // soft-threshold false, so the data term collapses and the call silently
   // returns a regularized blur with rc=0. Reject it at the boundary.
-  if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
+  if (!in || !out || !dims_fit_int(w, h, scale) || (ch != 1 && ch != 3 && ch != 4) ||
       (scale != 2 && scale != 3 && scale != 4 && scale != 8) || !valid_eps(eps))
     return -1;
   const int ow = w * scale;
@@ -379,7 +403,7 @@ int vice_upscale_ranged_noisy(const unsigned char* in, int w, int h, int ch, int
   // shot_k > 0 selects the signal-dependent form; k == 0 is the scalar one.
   // Both are validated regardless, so a caller cannot smuggle a NaN through the
   // unused branch and have it reach the soft threshold later.
-  if (!in || !out || !clamp_lo_hi || w <= 0 || h <= 0 ||
+  if (!in || !out || !clamp_lo_hi || !dims_fit_int(w, h, scale) ||
       (ch != 1 && ch != 3 && ch != 4) || (scale != 2 && scale != 3 && scale != 4) ||
       !valid_eps(eps) || !valid_eps(shot_a) || !valid_eps(shot_b) || !std::isfinite(shot_k) ||
       shot_k < 0.0)
@@ -408,7 +432,7 @@ int vice_upscale_ranged_noisy(const unsigned char* in, int w, int h, int ch, int
 
 int vice_upscale_noisy_u16(const unsigned short* in, int w, int h, int ch, int scale,
                            unsigned short* out, double eps) {
-  if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
+  if (!in || !out || !dims_fit_int(w, h, scale) || (ch != 1 && ch != 3 && ch != 4) ||
       (scale != 2 && scale != 3 && scale != 4 && scale != 8) || !valid_eps(eps))
     return -1;
   const int ow = w * scale;
@@ -428,7 +452,7 @@ int vice_upscale_noisy_u16(const unsigned short* in, int w, int h, int ch, int s
 // tile-local. Scales 2, 3, 4 (4 staged, matching vice_upscale).
 int vice_upscale_ranged(const unsigned char* in, int w, int h, int ch, int scale,
                         unsigned char* out, const double* clamp_lo_hi) {
-  if (!in || !out || !clamp_lo_hi || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
+  if (!in || !out || !clamp_lo_hi || !dims_fit_int(w, h, scale) || (ch != 1 && ch != 3 && ch != 4) ||
       (scale != 2 && scale != 3 && scale != 4))
     return -1;
   for (int c = 0; c < ch; c++)
@@ -452,7 +476,7 @@ int vice_upscale_ranged(const unsigned char* in, int w, int h, int ch, int scale
 // quantization applies once, at the final scale, against source bytes.
 int vice_upscale_progressive(const unsigned char* in, int w, int h, int ch, int scale,
                              unsigned char* out) {
-  if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
+  if (!in || !out || !dims_fit_int(w, h, scale) || (ch != 1 && ch != 3 && ch != 4) ||
       (scale != 2 && scale != 4 && scale != 8))
     return -1;
   const int ow = w * scale;
@@ -504,8 +528,8 @@ int vice_upscale_progressive(const unsigned char* in, int w, int h, int ch, int 
 
 int vice_upscale_burst(const unsigned char* const* in, int n, int w, int h, int ch, int scale,
                        unsigned char* out, const double* shifts_or_null) {
-  if (!in || !out || n < 1 || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
-      (scale != 2 && scale != 4))
+  if (!in || !out || n < 1 || n > INT_MAX / 2 || !dims_fit_int(w, h, scale) ||
+      (ch != 1 && ch != 3 && ch != 4) || (scale != 2 && scale != 4))
     return -1;
   for (int k = 0; k < n; k++)
     if (!in[k]) return -1;
@@ -553,7 +577,7 @@ namespace vice {
 // quantization against sRGB source bytes.
 double linear_upscale(const unsigned char* in, int w, int h, int ch, int scale,
                       unsigned char* out, int iters) {
-  if (!in || !out || w <= 0 || h <= 0 || (ch != 3 && ch != 4) ||
+  if (!in || !out || !dims_fit_int(w, h, scale) || (ch != 3 && ch != 4) ||
       (scale != 2 && scale != 3 && scale != 4) || iters < 0)
     return -1.0;
   const int n = w * h, ow = w * scale;
@@ -606,7 +630,7 @@ namespace vice {
 AutoImageResult upscale_auto_rgb(const unsigned char* in, int w, int h, int ch, int scale,
                                  unsigned char* out, const AutoIters& policy) {
   AutoImageResult res;
-  if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
+  if (!in || !out || !dims_fit_int(w, h, scale) || (ch != 1 && ch != 3 && ch != 4) ||
       (scale != 2 && scale != 3))
     return res;
   const int ow = w * scale;

@@ -40,6 +40,7 @@ export function peekPngHeader(bytes: Uint8Array): { w: number; h: number; bitDep
     const len = u32(bytes, off);
     const type = String.fromCharCode(bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]);
     if (type === "IHDR") {
+      if (len < 13 || off + 8 + 13 > bytes.length) return null;
       return {
         w: u32(bytes, off + 8),
         h: u32(bytes, off + 12),
@@ -52,9 +53,31 @@ export function peekPngHeader(bytes: Uint8Array): { w: number; h: number; bitDep
   return null;
 }
 
-async function inflate(data: Uint8Array): Promise<Uint8Array> {
+async function inflate(data: Uint8Array, maxBytes: number): Promise<Uint8Array> {
+  // Capped: the declared geometry bounds how much a valid stream can expand
+  // to, so anything past it is a malformed or malicious stream and is dropped
+  // before it can materialize a multi-gigabyte buffer.
   const stream = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new Error("PNG data expands past its declared size");
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let p = 0;
+  for (const c of chunks) {
+    out.set(c, p);
+    p += c.length;
+  }
+  return out;
 }
 
 async function deflate(data: Uint8Array): Promise<Uint8Array> {
@@ -88,6 +111,8 @@ export async function decodePng(input: ArrayBuffer | Uint8Array): Promise<PngIma
     throw new Error("Gray+alpha (2-channel) PNG is not supported; re-save as RGBA or grayscale");
   }
   const ch: PngChannels = colorType === 0 ? 1 : colorType === 2 ? 3 : 4;
+  if (w <= 0 || h <= 0) throw new Error("Empty PNG");
+  if (!Number.isSafeInteger(w * h * ch)) throw new Error("PNG dimensions overflow");
 
   const idat: Uint8Array[] = [];
   let off = 8;
@@ -95,21 +120,29 @@ export async function decodePng(input: ArrayBuffer | Uint8Array): Promise<PngIma
   while (off + 12 <= bytes.length) {
     const len = u32(bytes, off);
     const type = String.fromCharCode(bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]);
-    if (type === "IHDR") interlace = bytes[off + 20];
-    else if (type === "IDAT") idat.push(bytes.subarray(off + 8, off + 8 + len));
+    if (type === "IHDR") {
+      if (len < 13) throw new Error("Malformed PNG header");
+      interlace = bytes[off + 20];
+    } else if (type === "IDAT") idat.push(bytes.subarray(off + 8, off + 8 + len));
     else if (type === "IEND") break;
     off += 12 + len;
   }
+  if (idat.length === 0) throw new Error("PNG has no image data");
   if (interlace !== 0) throw new Error("Interlaced PNG is not supported");
 
   const merged = new Uint8Array(idat.reduce((n, c) => n + c.length, 0));
   let p = 0;
   for (const c of idat) { merged.set(c, p); p += c.length; }
-  const raw = await inflate(merged);
 
   const bytesPerSample = bitDepth / 8;
   const bpp = ch * bytesPerSample;          // filter unit
   const stride = w * bpp;
+  if (!Number.isSafeInteger((stride + 1) * h)) throw new Error("PNG dimensions overflow");
+  // Hard bound on the decoded plane: the precise path keeps samples AND a
+  // preview on the main thread, and the worker memory model does not cover it.
+  const MAX_DECODED_BYTES = 256 * 1024 * 1024;
+  if ((stride + 1) * h > MAX_DECODED_BYTES) throw new Error("PNG is too large to decode in the studio");
+  const raw = await inflate(merged, (stride + 1) * h);
   if (raw.length < (stride + 1) * h) throw new Error("Truncated PNG data");
 
   const outBytes = new Uint8Array(stride * h);

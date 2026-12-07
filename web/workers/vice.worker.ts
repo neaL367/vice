@@ -56,7 +56,7 @@ export type Tile16Msg = {
   samples: Uint16Array;
   pw: number;
   ph: number;
-  ch: 3 | 4;
+  ch: 1 | 3 | 4;
   scale: Exclude<Scale, 8>;
   ranges: Float64Array;
   vx0: number;

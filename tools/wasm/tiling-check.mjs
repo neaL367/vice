@@ -43,8 +43,10 @@ for (let c = 0; c < 4; c++) {
 // Tiles.
 const OW = W * S;
 const stitched = new Uint8Array(W * S * H * S * 4);
+// Interior tile boundaries only: starting the scan at 0 re-added the origin
+// (bounds [0, 0, 512, 600]) and scheduled a zero-width tile.
 const bounds = [0];
-for (let x = 0; x < W; x += TILE) bounds.push(x);
+for (let x = TILE; x < W; x += TILE) bounds.push(x);
 bounds.push(W);
 for (let cy = 0; cy < bounds.length - 1; cy++)
   for (let cx = 0; cx < bounds.length - 1; cx++) {
@@ -84,6 +86,11 @@ for (let i = 0; i < whole.length; i++) {
   if (d > worst) worst = d;
   se += d * d;
 }
+// The old log/guard used an undeclared `psnr`: it only "passed" because a
+// bit-exact run short-circuited before the reference. Any real mismatch threw
+// ReferenceError instead of failing with its numbers.
+const mse = se / whole.length;
+const psnr = mse === 0 ? Infinity : 10 * Math.log10((255 * 255) / mse);
 console.log(`tiled-vs-whole max byte diff: ${worst}, PSNR: ${se === 0 ? "inf" : psnr.toFixed(2)}`);
-if (worst > 2 || (se !== 0 && psnr < 50)) throw new Error("tiling agreement exceeds envelope");
+if (worst > 2 || psnr < 50) throw new Error("tiling agreement exceeds envelope");
 console.log("TILING AGREEMENT PASS");

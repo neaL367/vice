@@ -1,4 +1,4 @@
-// Vice WASM core surface (ABI 6). The Emscripten glue is served from
+// Vice WASM core surface (ABI 10). The Emscripten glue is served from
 // public/wasm at runtime (non-literal runtime-only dynamic import in
 // lib/engine.ts), so it has no bundled types; this declares what the
 // engine layer may call. Kept in sync with core/wasm-build.ps1

@@ -15,7 +15,7 @@ const DRAG_THRESHOLD = 6;
 
 // Single owner for comparison view state: viewport box, image, zoom, pan,
 // divider fraction. Pure geometry derives via geometry.ts.
-// Used INSIDE ImageStage (never passed across as an object: the hooks lint
+// Called by the workspace (never passed across as an object: the hooks lint
 // forbids reading its fields during render). Chrome renders via render prop.
 
 export interface ViewApi {
@@ -70,6 +70,10 @@ export function useView(
     sx: number;
     sy: number;
   } | null>(null);
+  // Window listeners installed by an in-flight gesture; removed on pointerup or
+  // on unmount (a drag interrupted by navigation used to leak them).
+  const gestureCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => gestureCleanup.current?.(), []);
 
   // Smooth-zoom targets: wheel/button updates land here, a rAF loop eases
   // the rendered zoom/pan toward them (critically-damped-ish lerp). Rapid
@@ -91,7 +95,12 @@ export function useView(
       setBox({ w: r.width, h: r.height });
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      // React 19 runs this on detach; leaving boxRef on a detached node made
+      // later measure() calls read stale geometry.
+      if (boxRef.current === el) boxRef.current = null;
+    };
   }, []);
 
   function measure(): DOMRect | null {
@@ -132,11 +141,18 @@ export function useView(
     const fz = nz === 1 ? 1 : nz;
     const fx = nz === 1 ? 0 : clamped.x;
     const fy = nz === 1 ? 0 : clamped.y;
+    const progressed = fz !== c.z || fx !== c.x || fy !== c.y;
     curRef.current = { z: fz, x: fx, y: fy };
     setZoom(fz);
     setPan({ x: fx, y: fy });
     if (fz !== t.z || fx !== t.x || fy !== t.y) {
-      rafRef.current = requestAnimationFrame(step);
+      if (!progressed) {
+        // The clamp makes the target unreachable (e.g. the box shrank under a
+        // resize). Settle instead of re-rendering every frame forever.
+        targetRef.current = { z: fz, x: fx, y: fy };
+      } else {
+        rafRef.current = requestAnimationFrame(step);
+      }
     }
   }
 
@@ -212,9 +228,17 @@ export function useView(
       setDragging(false);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      gestureCleanup.current = null;
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    gestureCleanup.current = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
   }
 
   function onWheel(e: React.WheelEvent) {
@@ -283,7 +307,8 @@ export function useView(
   }
 
   function zoomToHundred() {
-    const hz = hundredPercentZoom(geomRef.current.fit, input.w);
+    // Same 32x ceiling as the wheel/buttons: 1:1 on a tiny fit can exceed it.
+    const hz = Math.min(32, hundredPercentZoom(geomRef.current.fit, input.w));
     if (reducedMotion()) snapTo(hz, 0, 0);
     else smoothTo(hz, 0, 0);
   }

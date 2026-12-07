@@ -11,8 +11,9 @@ extern "C" {
  * (bilinear residual upsample, clamp to [minLR,maxLR], exact box projection).
  * Product v1 processes gamma bytes per channel; linear-light path is future
  * work (constants already mirror research in color.cpp).
- * All functions are thread-unsafe w.r.t. the residual slot; one render per
- * thread at a time (workers use separate threads, never shared calls).
+ * The engine keeps no mutable global state: the last-residual slot is
+ * thread-local, so concurrent renders on separate threads are independent
+ * (each worker calls its own thread's functions).
  */
 
 #define VICE_ABI_VERSION 10u /* v10: adds tiled (ranged) noise tolerance */
@@ -110,8 +111,9 @@ int vice_upscale_ranged_noisy(const uint8_t* in, int w, int h, int ch, int scale
                               uint8_t* out, double eps, const double* clamp_lo_hi,
                               double shot_a, double shot_b, double shot_k);
 
-/* RMS forward residual ‖DHx−y‖ of the last vice_upscale* call, in levels
- * (shared by the 8-bit and 16-bit paths). */
+/* RMS forward residual ‖DHx−y‖ of the last successful vice_upscale* call on
+ * this thread, in levels (shared by the 8-bit and 16-bit paths). The slot is
+ * thread-local; failed calls return -1 and leave it unchanged. */
 double vice_last_residual(void);
 
 #ifdef __cplusplus

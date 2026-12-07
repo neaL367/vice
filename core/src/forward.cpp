@@ -4,36 +4,30 @@
 
 namespace vice {
 
-std::vector<double> box_downsample(const std::vector<double>& hr, int w, int h, int s) {
-  if (w % s != 0 || h % s != 0) throw std::invalid_argument("not divisible");
-  const int lw = w / s, lh = h / s;
-  std::vector<double> out(static_cast<size_t>(lw) * lh, 0.0);
-  for (int y = 0; y < lh; y++)
-    for (int x = 0; x < lw; x++) {
-      double acc = 0.0;
-      for (int dy = 0; dy < s; dy++)
-        for (int dx = 0; dx < s; dx++) acc += hr[(size_t)(y * s + dy) * w + x * s + dx];
-      out[(size_t)y * lw + x] = acc / (s * s);
-    }
-  return out;
-}
-
+// One box convention for every caller: multiply by the reciprocal, the same
+// expression the IBP residual and projection use. Dividing in some functions
+// and multiplying in others disagreed by one ulp at non-power-of-two scales
+// (scale 3), so the burst gate and the noisy data term were not measuring the
+// exact operator the loop optimizes.
 void box_downsample_into(const std::vector<double>& hr, int w, int h, int s,
                          std::vector<double>& out) {
-  if (w % s != 0 || h % s != 0) throw std::invalid_argument("not divisible");
+  if (s <= 0 || w % s != 0 || h % s != 0) throw std::invalid_argument("not divisible");
   const int lw = w / s, lh = h / s;
   if (out.size() != (size_t)lw * lh) out.assign((size_t)lw * lh, 0.0);
+  const double inv_s2 = 1.0 / static_cast<double>(s * s);
   for (int y = 0; y < lh; y++)
     for (int x = 0; x < lw; x++) {
       double acc = 0.0;
       for (int dy = 0; dy < s; dy++)
         for (int dx = 0; dx < s; dx++) acc += hr[(size_t)(y * s + dy) * w + x * s + dx];
-      out[(size_t)y * lw + x] = acc / (s * s);
+      out[(size_t)y * lw + x] = acc * inv_s2;
     }
 }
 
-std::vector<double> simulate_forward(const std::vector<double>& hr, int w, int h, int s) {
-  return box_downsample(hr, w, h, s);  // H = identity in product v1
+std::vector<double> box_downsample(const std::vector<double>& hr, int w, int h, int s) {
+  std::vector<double> out;
+  box_downsample_into(hr, w, h, s, out);
+  return out;
 }
 
 void compute_residual_lr(const std::vector<double>& hr, int w, int h, const std::vector<double>& lr,

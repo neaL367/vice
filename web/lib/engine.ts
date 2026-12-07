@@ -21,18 +21,24 @@ export const PEAK_CAP_BYTES = 768 * 1024 * 1024;
 
 // Float64 planes alive at peak, expressed per HR pixel and measured on the
 // committed WASM build (tools/wasm/mem-check.mjs re-measures these):
-// 2× 3.52, 3× 7.15, 4× 8.67, 8× 10.25. Rounded up so the estimate never
+// 2× 3.52, 3× 7.15, 4× 8.67, 8× 9.10. Rounded up so the estimate never
 // under-counts the real heap — under-counting is what lets an OOM through,
 // while over-counting only refuses a job slightly early.
+//
+// 8× was 11, which refused the very size EIGHT_X_MAX_SIDE advertises (829MB
+// estimate vs the 768MB cap) even though the build measures 687MB of growth
+// plus ~38MB of I/O. 9.5 keeps the round-up policy and a margin over the
+// measurement while making the cap and the ceiling agree.
 const PEAK_PLANES_PER_HR_PIXEL: Record<number, number> = {
   2: 4,
   3: 8,
   4: 9.5,
-  8: 11,
+  8: 9.5,
 };
 
-// 8× at 512px measured 1.3GB — far past the 768MB ceiling — so it carries its
-// own input cap. 384px peaks ~700MB measured, inside the ceiling with margin.
+// 8× carries its own input cap because the ceiling is quadratic in the side:
+// 384px estimates ~755MB including I/O (measured ~725MB), which fits the
+// 768MB ceiling with margin; the next few pixels do not.
 export const EIGHT_X_MAX_SIDE = 384;
 
 export function fitsEightX(w: number, h: number): boolean {
@@ -46,7 +52,9 @@ export const BURST_MAX_FRAMES = 8;
 
 export function estimatePeakBytes(w: number, h: number, scale: number): number {
   const hr = w * scale * (h * scale);
-  const planes = PEAK_PLANES_PER_HR_PIXEL[scale] ?? 11;
+  // Fallback is the largest measured count, so adding a scale to the table
+  // can never make an unlisted one silently under-count.
+  const planes = PEAK_PLANES_PER_HR_PIXEL[scale] ?? Math.max(...Object.values(PEAK_PLANES_PER_HR_PIXEL));
   // HR float64 planes (the dominant term) plus I/O: the RGBA source and the
   // RGBA result. Channel count deliberately absent — see the note above.
   return hr * 8 * planes + w * h * 4 + hr * 4;
@@ -119,10 +127,22 @@ export function estimateBurstPeakBytes(w: number, h: number, scale: number, fram
 }
 
 // One core instance per worker (single-threaded WASM; ABI checked at load).
-let core: ViceCore | null = null;
+// The PROMISE is cached, not the instance: two overlapping messages used to
+// both see core === null and instantiate two full Emscripten modules, leaking
+// the first heap for the worker's lifetime.
+let corePromise: Promise<ViceCore> | null = null;
 
-async function load(): Promise<ViceCore> {
-  if (core) return core;
+function load(): Promise<ViceCore> {
+  if (!corePromise) {
+    corePromise = loadCore().catch((e) => {
+      corePromise = null; // a failed load may be retried
+      throw e;
+    });
+  }
+  return corePromise;
+}
+
+async function loadCore(): Promise<ViceCore> {
   // Served from public/wasm (committed build output). The non-literal
   // specifier is deliberate: webpack/turbopackIgnore comments keep the
   // bundlers from rewriting it, and the non-static argument keeps TS from
@@ -155,7 +175,6 @@ async function load(): Promise<ViceCore> {
       `Vice was updated in the background (wasm ABI ${abi}, this tab expects 10). Reload the page — a hard reload clears a stale service worker.`,
     );
   }
-  core = c;
   return c;
 }
 
@@ -175,6 +194,7 @@ export async function upscaleTile(
   eps?: number,
 ): Promise<{ data: Uint8ClampedArray<ArrayBuffer>; validW: number; validH: number; residual: number }> {
   const c = await load();
+  if (pixels.length !== pw * ph * 4) throw new Error("tile sample count mismatch");
   const pin = c._malloc(pixels.length);
   const outW = pw * scale;
   const outH = ph * scale;
@@ -234,6 +254,7 @@ export async function upscaleImage(
   scale: Scale,
 ): Promise<UpscaleResult> {
   const c = await load();
+  if (input.length !== w * h * 4) throw new Error("upscale: sample count mismatch");
   if (scale === 8 && !fitsEightX(w, h))
     throw new Error(
       `8× needs an input ≤${EIGHT_X_MAX_SIDE}px on the long side (this one is ${Math.max(w, h)}px). Use a smaller image or 4×.`,
@@ -260,33 +281,34 @@ export async function upscaleImage(
     throw new Error("WASM out of memory while allocating upscale buffers");
   }
   c.HEAPU8.set(input, pin);
-  // Scale 8 runs the hierarchical progressive export (staged 2→4→8 in-core);
-  // 2/3/4 use the direct entry (4 is staged 2→4 since the Stage-4 adoption).
-  const rc: number =
-    scale === 8
-      ? c._vice_upscale_progressive(pin, w, h, 4, scale, pout)
-      : c._vice_upscale(pin, w, h, 4, scale, pout);
-  if (rc !== 0) {
+  try {
+    // Scale 8 runs the hierarchical progressive export (staged 2→4→8 in-core);
+    // 2/3/4 use the direct entry (4 is staged 2→4 since the Stage-4 adoption).
+    const rc: number =
+      scale === 8
+        ? c._vice_upscale_progressive(pin, w, h, 4, scale, pout)
+        : c._vice_upscale(pin, w, h, 4, scale, pout);
+    if (rc !== 0) throw new Error(`vice_upscale failed: ${rc}`);
+    const bytes = new Uint8ClampedArray(ow * oh * 4);
+    bytes.set(c.HEAPU8.subarray(pout, pout + ow * oh * 4));
+    const residual: number = c._vice_last_residual();
+    return { data: bytes, w: ow, h: oh, residual, ms: performance.now() - t0 };
+  } finally {
+    // Also on a trap/abort (the OOM case): a leaked heap block outlives the
+    // error in a worker that the pool keeps reusing.
     c._free(pin);
     c._free(pout);
-    throw new Error(`vice_upscale failed: ${rc}`);
   }
-  const bytes = new Uint8ClampedArray(ow * oh * 4);
-  bytes.set(c.HEAPU8.subarray(pout, pout + ow * oh * 4));
-  const residual: number = c._vice_last_residual();
-  c._free(pin);
-  c._free(pout);
-  return { data: bytes, w: ow, h: oh, residual, ms: performance.now() - t0 };
 }
 
 /**
  * 16-bit upscale (ABI v6). Samples are full-range u16 with ch = 1 | 3 | 4, and
  * every s×s output block sums to s² × the source sample at 16-bit granularity.
  *
- * Whole-image only: there is no ranged (tiled) or burst 16-bit export yet, so a
- * source whose peak working set exceeds the ceiling is refused with guidance
- * rather than silently dropped to the 8-bit path, which would discard the low
- * byte this path exists to preserve.
+ * Whole-image entry; RGB/RGBA and grayscale sources that need tiling go through
+ * the ranged 16-bit lane (upscaleTile16). A source whose peak working set
+ * exceeds the ceiling is refused with guidance rather than silently dropped to
+ * the 8-bit path, which would discard the low byte this path exists to keep.
  */
 export interface UpscaleResult16 {
   data: Uint16Array;
@@ -355,7 +377,7 @@ export function tile16WithCore(
   vy1: number,
   px0: number,
   py0: number,
-  ch: 3 | 4,
+  ch: 1 | 3 | 4,
 ): { data: Uint16Array; validW: number; validH: number; residual: number } {
   const outW = pw * scale;
   const outH = ph * scale;
@@ -408,7 +430,7 @@ export async function upscaleTile16(
   vy1: number,
   px0: number,
   py0: number,
-  ch: 3 | 4,
+  ch: 1 | 3 | 4,
 ): Promise<{ data: Uint16Array; validW: number; validH: number; residual: number }> {
   const c = await load();
   return tile16WithCore(c, samples, pw, ph, scale, ranges, vx0, vy0, vx1, vy1, px0, py0, ch);
@@ -428,8 +450,14 @@ export async function upscaleImageNoisy(
   eps: number,
 ): Promise<UpscaleResult> {
   const c = await load();
-  // Whole-image by design (there is no ranged noisy entry yet), but the real
-  // constraint is memory, not the tiling threshold: 768x512 at 2x is ~37 MB.
+  if (input.length !== w * h * 4) throw new Error("upscale: sample count mismatch");
+  if (scale === 8 && !fitsEightX(w, h))
+    throw new Error(
+      `8× needs an input ≤${EIGHT_X_MAX_SIDE}px on the long side (this one is ${Math.max(w, h)}px). Use a smaller image or 4×.`,
+    );
+  // Whole-image entry. Large inputs are routed through the tiled lane by the
+  // studio, which passes eps to the ranged noisy export (upscaleTile), so this
+  // path only sees geometries that fit the whole-image memory ceiling.
   const peak = estimatePeakBytes(w, h, scale);
   if (peak > PEAK_CAP_BYTES)
     throw new Error(`Too large for this device at ${scale}× (≈${Math.round(peak / 1048576)}MB working set).`);

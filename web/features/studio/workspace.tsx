@@ -10,7 +10,7 @@ import { verifyBlockSums, verifyBlockSums16 } from "../../lib/verify";
 import { epsFromIso, lookupIso } from "../../lib/exif";
 import { decodeFile, useStudioJob } from "./use-studio-job";
 import { useView } from "./use-view";
-import { fitsEightX } from "../../lib/engine";
+import { fitsEightX, BURST_MAX_FRAMES } from "../../lib/engine";
 
 // Workspace owns job + view state. Layout pinning:
 // - the measured box fills the area; canvas never positions chrome;
@@ -40,6 +40,10 @@ export function Workspace() {
     }
     try {
       const { image, name } = await decodeFile(f);
+      // A scale chosen for the previous image may be illegal here (8x has an
+      // input cap); the dock disables the button but the active state would
+      // otherwise survive and be used by the next Upscale.
+      if (scale === 8 && !fitsEightX(image.w, image.h)) setScale(2);
       setPickError(null);
       setInstance((n) => n + 1);
       openImage(image, name);
@@ -51,7 +55,7 @@ export function Workspace() {
   // Multi-file drop/pick opens a burst (frame 0 = reference). Burst fusion
   // runs 2× or 4× only, so an armed 8× or 3× falls back to 2× on entry.
   async function takeBurst(fs: File[]) {
-    const imgs = fs.filter((f) => f.type.startsWith("image/")).slice(0, 8);
+    const imgs = fs.filter((f) => f.type.startsWith("image/")).slice(0, BURST_MAX_FRAMES);
     if (imgs.length === 0) {
       setPickError("That file isn't an image. Try another image.");
       return;
@@ -63,9 +67,16 @@ export function Workspace() {
     try {
       const decoded = await Promise.all(imgs.map((f) => decodeFile(f)));
       if (scale === 8 || scale === 3) setScale(2);
+      try {
+        openBurst(decoded);
+      } catch (e) {
+        // Burst-specific refusals (size mismatch, 16-bit frame) are actionable;
+        // the generic decode message would hide them.
+        setPickError(e instanceof Error ? e.message : "We couldn't use these images.");
+        return;
+      }
       setPickError(null);
       setInstance((n) => n + 1);
-      openBurst(decoded);
     } catch {
       setPickError("We couldn't read these images. Try other images.");
     }
@@ -107,7 +118,6 @@ export function Workspace() {
         : exportFormat === "jpeg"
           ? "image/jpeg"
           : "image/png";
-    const ext = exportFormat === "jpeg" ? "jpg" : exportFormat;
     const quality = exportFormat === "jpeg" ? 0.92 : exportFormat === "webp" ? 0.95 : undefined;
     const needBg = exportFormat === "jpeg" && hasAlpha(out);
     try {
@@ -119,7 +129,9 @@ export function Workspace() {
         const a = document.createElement("a");
         a.href = URL.createObjectURL(pngBlob);
         a.download = preciseExportName(name, s);
+        document.body.appendChild(a);
         a.click();
+        a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         return;
       }
@@ -163,10 +175,18 @@ export function Workspace() {
         );
         return;
       }
+      // Name the file after what the browser actually produced: a canvas that
+      // rejects the requested MIME silently falls back to PNG, and a .webp
+      // containing PNG bytes is a trap for the next tool.
+      const actualExt =
+        blob.type === "image/webp" ? "webp" : blob.type === "image/jpeg" ? "jpg" : "png";
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = name.replace(/\.[^.]+$/, "") + `-${s}x.${ext}`;
+      a.download = name.replace(/\.[^.]+$/, "") + `-${s}x.${actualExt}`;
+      // Some browsers only honor click() on an attached anchor.
+      document.body.appendChild(a);
       a.click();
+      a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     } catch {
       setPickError("Export failed — try a smaller scale or the PNG format.");
@@ -249,7 +269,14 @@ function ActiveWorkspace({
   const working = job.kind === "working";
   const framesN = job.frames?.length ?? 1;
   const [viewMode, setViewMode] = useState<"split" | "diff">("split");
-  const [verifyText, setVerifyText] = useState<string | null>(null);
+  // A verification describes ONE result, so it is stored with the key of the
+  // result it was run on and displayed only while that result is still shown.
+  // Plain state went stale the moment a second upscale finished in the same
+  // mount (the badge kept reporting the previous scale's blocks).
+  const resultKey =
+    job.kind === "done" ? `${job.scale}:${job.output.w}x${job.output.h}:${job.ms}` : null;
+  const [verify, setVerify] = useState<{ key: string; text: string } | null>(null);
+  const verifyText = verify && verify.key === resultKey ? verify.text : null;
   // Opt-in noise tolerance. Deliberately NOT auto-armed: the ISO -> eps constant
   // is not calibrated against real camera files yet, so turning the mode on
   // automatically could cost fidelity on a clean frame. One click arms it, and
@@ -261,32 +288,30 @@ function ActiveWorkspace({
   // render is a WeakMap lookup.
   const noiseIso = lookupIso(input.data)?.iso ?? null;
   const [noiseOn, setNoiseOn] = useState(false);
+  const preciseSrc = lookupPreciseSource(input.data);
 
   // The guarantee, measured on the result the user is looking at. Noise-mode
   // results are expected to fail it (that path waives it), so the readout is
   // descriptive rather than a pass/fail claim.
   function runVerify() {
-    if (job.kind !== "done") return;
-    const preciseSrc = job.precise ? lookupPreciseSource(input.data) : undefined;
+    if (job.kind !== "done" || !resultKey) return;
+    let text: string;
     if (job.precise && preciseSrc) {
       const r = verifyBlockSums16(
         { data: job.precise.samples, w: job.precise.w, h: job.precise.h },
         { data: preciseSrc.samples, w: preciseSrc.w, h: preciseSrc.h, ch: preciseSrc.ch },
         job.scale,
       );
-      setVerifyText(
-        r.exact
-          ? `exact · ${r.blocks.toLocaleString()} blocks`
-          : `${r.off.toLocaleString()}/${r.blocks.toLocaleString()} off · max ${r.maxDelta.toFixed(1)}`,
-      );
-      return;
-    }
-    const r = verifyBlockSums(job.output, input, job.scale, 4);
-    setVerifyText(
-      r.exact
+      text = r.exact
         ? `exact · ${r.blocks.toLocaleString()} blocks`
-        : `${r.off.toLocaleString()}/${r.blocks.toLocaleString()} off · max ${r.maxDelta.toFixed(2)}`,
-    );
+        : `${r.off.toLocaleString()}/${r.blocks.toLocaleString()} off · max ${r.maxDelta.toFixed(1)}`;
+    } else {
+      const r = verifyBlockSums(job.output, input, job.scale, 4);
+      text = r.exact
+        ? `exact · ${r.blocks.toLocaleString()} blocks`
+        : `${r.off.toLocaleString()}/${r.blocks.toLocaleString()} off · max ${r.maxDelta.toFixed(2)}`;
+    }
+    setVerify({ key: resultKey, text });
   }
   const {
     attachBox,
@@ -443,6 +468,7 @@ function ActiveWorkspace({
                     : "text-[#a8a29e] hover:bg-white/[0.06] hover:text-[#f5f4f0]"
                 }`}
                 onClick={() => setViewMode((m) => (m === "split" ? "diff" : "split"))}
+                aria-pressed={viewMode === "diff"}
                 aria-label="Toggle difference heatmap"
                 title="Toggle amplified residual heat map"
               >
@@ -501,7 +527,12 @@ function ActiveWorkspace({
             onPointerDown={onPointerDown}
             onWheel={onWheel}
             onDoubleClick={onDoubleClick}
-            onKeyDown={onKeyDown}
+            onKeyDown={(e) => {
+              // Keyboard interaction with the comparison counts as "touched":
+              // the coachmark must retire for keyboard users too.
+              setTouched(true);
+              onKeyDown(e);
+            }}
             setSplit={split}
           />
           {result && !touched && !working && viewMode === "split" && (
@@ -531,15 +562,19 @@ function ActiveWorkspace({
           exportFormat={exportFormat}
           setExportFormat={setExportFormat}
           precise={job.kind === "done" && Boolean(job.precise)}
-          noiseIso={noiseIso}
+          noiseIso={framesN > 1 || preciseSrc ? null : noiseIso}
           noiseOn={noiseOn}
           setNoiseOn={setNoiseOn}
           noisy={job.kind === "done" && Boolean(job.noisyEps)}
           inDims={`${input.w}×${input.h}`}
-          outDims={`${input.w * scale}×${input.h * scale}`}
+          outDims={
+            job.kind === "done" && job.scale === scale
+              ? `${job.output.w}×${job.output.h}`
+              : `${input.w * scale}×${input.h * scale}`
+          }
           canUse8={fitsEightX(input.w, input.h)}
           isBurst={framesN > 1}
-          canRun={job.kind === "ready" || job.kind === "done"}
+          canRun={job.kind === "ready" || job.kind === "done" || job.kind === "error"}
           working={working}
           canDownload={job.kind === "done"}
           onUpscale={() =>

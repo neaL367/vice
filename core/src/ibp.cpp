@@ -11,6 +11,8 @@ namespace vice {
 IbpResult reconstruct_ibp(const std::vector<double>& lr, int lw, int lh, int s, int iters,
                            const std::vector<double>* x0, const double* clamp_lo_hi,
                            const DeblockParams* deblock) {
+  if (lw <= 0 || lh <= 0 || s <= 0 || iters < 0 || lr.size() != (size_t)lw * lh)
+    throw std::invalid_argument("bad dims");
   double lo = std::numeric_limits<double>::infinity();
   double hi = -std::numeric_limits<double>::infinity();
   for (double v : lr) {
@@ -109,7 +111,8 @@ void ibp_pass(const std::vector<double>& lr, int lw, int lh, int s, double lo, d
 IbpResult reconstruct_ibp_auto(const std::vector<double>& lr, int lw, int lh, int s,
                                const AutoIters& policy,
                                const std::vector<double>* x0, const double* clamp_lo_hi) {
-  if (lr.empty() || lw <= 0 || lh <= 0 || s <= 0) throw std::invalid_argument("bad dims");
+  if (lr.empty() || lw <= 0 || lh <= 0 || s <= 0 || lr.size() != (size_t)lw * lh)
+    throw std::invalid_argument("bad dims");
   const int lo_it = policy.min_iters < 0 ? 0 : policy.min_iters;
   const int hi_it = policy.max_iters < lo_it ? lo_it : policy.max_iters;
   double lo = std::numeric_limits<double>::infinity();

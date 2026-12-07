@@ -77,11 +77,11 @@ export interface TileReply {
 
 export interface TileAdapter<T extends TileGeometry> {
   /**
-   * Post one attempt. attempt > 0 means a retry after a worker death: any
-   * buffers were transferred on the first attempt, so the adapter must supply
-   * a fresh copy.
+   * Post one attempt. The adapter must not transfer the job's stored buffers:
+   * a retry after worker death re-posts the same job, so each attempt sends a
+   * fresh copy.
    */
-  post(worker: Worker, job: T, attempt: number, id: number): void;
+  post(worker: Worker, job: T, id: number): void;
   /** Read a worker message, or null when it does not belong to this run. */
   parse(msg: unknown): TileReply | null;
 }
@@ -190,7 +190,16 @@ export class TileRun<T extends TileGeometry> {
     const job = this.jobs[this.next++];
     slot.job = job;
     slot.assignedAt = performance.now();
-    this.opts.adapter.post(worker, job, 0, this.opts.id);
+    this.post(worker, job);
+  }
+
+  /** adapter.post, hardened: a throw must fail the run, not strand it. */
+  private post(worker: Worker, job: T) {
+    try {
+      this.opts.adapter.post(worker, job, this.opts.id);
+    } catch (e) {
+      this.fail(e instanceof Error ? e : new Error(String(e)));
+    }
   }
 
   private retire(worker: Worker, lane: number, reason: string) {
@@ -206,14 +215,17 @@ export class TileRun<T extends TileGeometry> {
     this.slots.delete(worker);
     worker.terminate();
 
-    if (this.budget-- <= 0) {
-      this.fail(new Error(reason));
-      return;
-    }
+    const canContinue = this.budget-- > 0;
+    // Repair the pool even when this run gives up: the next run would
+    // otherwise attach to the terminated worker and post into the void.
     const fresh = this.opts.replaceWorker(lane, worker);
     this.slots.set(fresh, { job: null, assignedAt: 0 });
     this.laneByWorker.set(fresh, lane);
     this.attach(fresh, lane);
+    if (!canContinue) {
+      this.fail(new Error(reason));
+      return;
+    }
     this.fill(fresh);
   }
 
@@ -228,19 +240,20 @@ export class TileRun<T extends TileGeometry> {
     this.detachSlot(worker);
     this.slots.delete(worker);
     worker.terminate();
-    if (this.budget-- <= 0) {
-      this.fail(new Error(reason));
-      return;
-    }
+    const canContinue = this.budget-- > 0;
     const fresh = this.opts.replaceWorker(lane, worker);
     const slot = { job: null as T | null, assignedAt: 0 };
     this.slots.set(fresh, slot);
     this.laneByWorker.set(fresh, lane);
     this.attach(fresh, lane);
+    if (!canContinue) {
+      this.fail(new Error(reason));
+      return;
+    }
     // Re-post straight away: the queue already advanced past this job.
     slot.job = job;
     slot.assignedAt = performance.now();
-    this.opts.adapter.post(fresh, job, 1, this.opts.id);
+    this.post(fresh, job);
   }
 
   private attach(worker: Worker, lane: number) {
@@ -248,8 +261,11 @@ export class TileRun<T extends TileGeometry> {
       if (this.settled) return;
       const reply = this.opts.adapter.parse(ev.data);
       if (!reply) {
-        const err = (ev.data as { type?: string; message?: string } | null)?.type;
-        if (err === "error") this.fail(new Error((ev.data as { message: string }).message));
+        const m = ev.data as { type?: string; id?: number; message?: unknown } | null;
+        // Only this run's error may fail this run: pooled workers can deliver
+        // a stale error from a previous run.
+        if (m?.type === "error" && m.id === this.opts.id)
+          this.fail(new Error(typeof m.message === "string" ? m.message : "Worker error during tiling"));
         return;
       }
       const slot = this.slots.get(worker);

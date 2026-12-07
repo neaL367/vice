@@ -10,7 +10,6 @@
 import { decodePng, encodePng16, peekPngHeader, type PngChannels } from "./png";
 
 export interface PreciseSource {
-  name: string;
   w: number;
   h: number;
   ch: PngChannels;
@@ -25,7 +24,7 @@ export async function readPrecisePng(file: File): Promise<PreciseSource | null> 
   if (!hdr || hdr.bitDepth !== 16) return null;
   const img = await decodePng(await file.arrayBuffer());
   if (img.bitDepth !== 16) return null;
-  return { name: file.name, w: img.w, h: img.h, ch: img.ch, samples: img.data as Uint16Array };
+  return { w: img.w, h: img.h, ch: img.ch, samples: img.data as Uint16Array };
 }
 
 const to8 = (v: number): number => (v * 255 + 32767) / 65535 | 0;

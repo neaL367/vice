@@ -214,6 +214,9 @@ export function Dropzone({
           // inputs is flaky (dialog sometimes never opens). sr-only keeps it
           // in layout so the browser honors the user gesture.
           className="sr-only"
+          // Without this the input's click bubbles to the dropzone's onClick,
+          // which calls input.click() again (picker recursion).
+          onClick={(e) => e.stopPropagation()}
           onChange={(e) => {
             const fs = [...(e.target.files ?? [])];
             e.target.value = "";

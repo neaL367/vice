@@ -53,22 +53,42 @@ async function waitForServer(deadlineMs = 60_000) {
   return false;
 }
 
-const server = spawn(
-  process.execPath,
-  [path.join(ROOT, "node_modules/next/dist/bin/next"), "start", "--port", String(PORT)],
-  { cwd: ROOT, stdio: "ignore", detached: !isWindows, env: process.env },
-);
+const server = await startServer();
+
+async function startServer() {
+  // An already-running server on the port is reused DELIBERATELY (and said
+  // out loud), never by accident: previously we always spawned one, it died
+  // with EADDRINUSE (stdio ignored), and Playwright silently tested the old
+  // build on the port.
+  if (await waitForServer(1500)) {
+    console.warn(`e2e: reusing the server already running on ${URL} (kill it if results look stale)`);
+    return null;
+  }
+  const child = spawn(
+    process.execPath,
+    [path.join(ROOT, "node_modules/next/dist/bin/next"), "start", "--port", String(PORT)],
+    { cwd: ROOT, stdio: "ignore", detached: !isWindows, env: process.env },
+  );
+  let exited = null;
+  child.on("exit", (code, signal) => { exited = { code, signal }; });
+  if (!(await waitForServer())) {
+    killTree(child);
+    console.error(`e2e: server never answered on ${URL}`);
+    process.exit(1);
+  }
+  if (exited) {
+    console.error(
+      `e2e: the server we spawned exited (${JSON.stringify(exited)}) while another one answered on ${URL} — kill the stale server and retry`,
+    );
+    process.exit(1);
+  }
+  return child;
+}
 
 const cleanup = () => killTree(server);
 process.on("exit", cleanup);
 process.on("SIGINT", () => { cleanup(); process.exit(130); });
 process.on("SIGTERM", () => { cleanup(); process.exit(143); });
-
-if (!(await waitForServer())) {
-  cleanup();
-  console.error(`e2e: server never answered on ${URL}`);
-  process.exit(1);
-}
 
 // Server is up, so Playwright reuses it and never enters the hanging path.
 const args = process.argv.slice(2);

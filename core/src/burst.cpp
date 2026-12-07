@@ -100,6 +100,9 @@ BurstResult reconstruct_burst(const std::vector<std::vector<double>>& frames, in
                               const std::vector<std::pair<double, double>>* shifts,
                               double min_confidence) {
   if (frames.empty()) throw std::invalid_argument("need at least one frame");
+  if (lw <= 0 || lh <= 0 || s <= 0 || iters < 0) throw std::invalid_argument("bad dims");
+  for (const auto& f : frames)
+    if (f.size() != (size_t)lw * lh) throw std::invalid_argument("frame size mismatch");
   const auto& ref = frames[0];
   std::vector<ShiftEst> reg;
   reg.reserve(frames.size());

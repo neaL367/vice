@@ -7,7 +7,7 @@ if (-not (Test-Path $OUT)) {
     New-Item -ItemType Directory -Path $OUT -Force | Out-Null
 }
 
-if (-not (Get-Command emcc -ErrorAction SilentlyContinue)) {
+if (-not (Get-Command em++ -ErrorAction SilentlyContinue)) {
     if (Test-Path "D:\emsdk\emsdk_env.ps1") {
         . "D:\emsdk\emsdk_env.ps1"
     } elseif (Test-Path "D:\emsdk") {
@@ -18,19 +18,11 @@ if (-not (Get-Command emcc -ErrorAction SilentlyContinue)) {
     }
 }
 
-$sources = @(
-    (Join-Path $ROOT "core/src/kernels.cpp"),
-    (Join-Path $ROOT "core/src/forward.cpp"),
-    (Join-Path $ROOT "core/src/descriptors.cpp"),
-    (Join-Path $ROOT "core/src/regularization.cpp"),
-    (Join-Path $ROOT "core/src/ibp.cpp"),
-    (Join-Path $ROOT "core/src/noisy.cpp"),
-    (Join-Path $ROOT "core/src/progressive.cpp"),
-    (Join-Path $ROOT "core/src/burst.cpp"),
-    (Join-Path $ROOT "core/src/color.cpp"),
-    (Join-Path $ROOT "core/src/api.cpp"),
-    (Join-Path $ROOT "tools/wasm/entry.cpp")
-)
+# Every source in core/src, so the list cannot drift from CMakeLists.txt, plus
+# the wasm entry point. (A stale object for a removed source used to survive in
+# the native build tree; a hardcoded list is the same failure mode.)
+$sources = @(Get-ChildItem (Join-Path $ROOT "core/src") -Filter *.cpp | ForEach-Object { $_.FullName })
+$sources += (Join-Path $ROOT "tools/wasm/entry.cpp")
 
 $includeDir = Join-Path $ROOT "core/include"
 $outFile = Join-Path $OUT "core.js"

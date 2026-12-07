@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 #include "forward.h"
 #include "kernels.h"
@@ -12,6 +13,8 @@ namespace vice {
 double reconstruct_noisy(const std::vector<double>& lr, int lw, int lh, int scale,
                          const NoisyParams& p, std::vector<double>& x,
                          const double* clamp_lo_hi, const std::vector<double>* x0) {
+  if (lw <= 0 || lh <= 0 || scale <= 0 || p.iters < 0 || lr.size() != (size_t)lw * lh)
+    throw std::invalid_argument("bad dims");
   const int hw = lw * scale;
   const int hh = lh * scale;
   const size_t n = (size_t)hw * hh;
@@ -31,8 +34,7 @@ double reconstruct_noisy(const std::vector<double>& lr, int lw, int lh, int scal
   UpsamplePlan bilinear = make_upsample_plan(lw, lh, scale, Kernel::Bilinear);
   RegScratch scratch;
 
-  std::vector<double> down, rlr((size_t)lw * lh), corr, corrected, reg;
-  double residual = 0.0;
+  std::vector<double> down, horiz, rlr((size_t)lw * lh), corr, corrected, reg;
   for (int t = 0; t < p.iters; t++) {
     box_downsample_into(x, hw, hh, scale, down);
     double se = 0.0;
@@ -46,10 +48,9 @@ double reconstruct_noisy(const std::vector<double>& lr, int lw, int lh, int scal
       else d = 0.0;
       rlr[i] = d;
     }
-    residual = std::sqrt(se / down.size());
-    // The horizontal buffer doubles as scratch: it is overwritten on the next
-    // pass before being read again.
-    upsample_apply(bilinear, rlr, corr, down);
+    // Dedicated horizontal scratch: reusing `down` made the buffer alternate
+    // between LR and HR sizes, so it was reallocated on every pass.
+    upsample_apply(bilinear, rlr, corr, horiz);
     corrected.resize(n);
     for (size_t i = 0; i < n; i++) corrected[i] = x[i] + corr[i];
     regularization_step(corrected, hw, hh, maps, 0.0, p.eta2, reg, scratch);
@@ -59,7 +60,16 @@ double reconstruct_noisy(const std::vector<double>& lr, int lw, int lh, int scal
     }
     x.swap(corrected);
   }
-  return residual;
+  // Report the residual of the iterate actually returned. The loop above
+  // measured x before its last update, so the old return value described the
+  // previous iterate (and 0.0 for iters == 0, even though x was the init).
+  box_downsample_into(x, hw, hh, scale, down);
+  double se = 0.0;
+  for (size_t i = 0; i < down.size(); i++) {
+    const double d = lr[i] - down[i];
+    se += d * d;
+  }
+  return std::sqrt(se / down.size());
 }
 
 }  // namespace vice

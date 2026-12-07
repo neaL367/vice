@@ -2,12 +2,16 @@ import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// This package is ESM ("type": "module"), so __dirname does not exist here.
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 // Noise tolerance is an OPT-IN path that waives the exact block-sum guarantee,
 // and its ISO -> eps constant is not calibrated against real camera files yet.
 // So the safety property is: an ISO-tagged photo must NOT arm it by itself. This
 // guards that, plus the badge that tells the user what they got.
-const FIXTURE = path.resolve(__dirname, "fixtures/iso3200.jpg");
+const FIXTURE = path.resolve(HERE, "fixtures/iso3200.jpg");
 
 test("high-ISO photo offers noise tolerance but never auto-arms it", async ({ page }) => {
   const errors: string[] = [];
@@ -41,7 +45,7 @@ test("noise tolerance tiles on an image larger than one tile", async ({ page }) 
   page.on("pageerror", (e) => errors.push(String(e)));
 
   const copy = path.join(os.tmpdir(), "vice-iso3200-large.jpg");
-  fs.copyFileSync(path.resolve(__dirname, "fixtures/iso3200-large.jpg"), copy);
+  fs.copyFileSync(path.resolve(HERE, "fixtures/iso3200-large.jpg"), copy);
 
   await page.goto("/");
   await page.locator('input[type="file"]').first().setInputFiles(copy);

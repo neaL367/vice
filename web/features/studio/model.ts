@@ -10,8 +10,6 @@ export interface PreciseResult {
   h: number;
   ch: 1 | 3 | 4;
 }
-export type ViewMode = "split" | "diff";
-
 export interface StudioImage {
   data: Uint8ClampedArray<ArrayBuffer>;
   w: number;

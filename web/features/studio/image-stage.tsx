@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { StudioImage } from "./model";
 import { ComparisonViewport } from "./image-viewport";
 import { fractionFromViewportX } from "./geometry";
@@ -50,6 +50,11 @@ export function ImageStage({
   onKeyDown: (e: React.KeyboardEvent) => void;
   setSplit: (f: number) => void;
 }) {
+  // Divider drag listeners are installed on window; remove them on pointerup,
+  // pointercancel, or unmount (a drag interrupted by navigation used to leak).
+  const gripCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => gripCleanup.current?.(), []);
+
   function onGripDown(e: React.PointerEvent) {
     if (e.button !== 0 || working || !result) return;
     e.stopPropagation();
@@ -61,9 +66,13 @@ export function ImageStage({
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      gripCleanup.current = null;
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    gripCleanup.current = up;
   }
 
   const pct = progress ? Math.round((progress.done / progress.total) * 100) : null;

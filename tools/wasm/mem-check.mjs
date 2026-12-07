@@ -13,11 +13,11 @@ import createCore from "../../web/public/wasm/core.js";
 import {
   EIGHT_X_MAX_SIDE,
   PADDED_TILE,
+  PEAK_CAP_BYTES,
   estimatePeakBytes as EST,
   maxTilingLanes,
   tiledPeakBytes,
 } from "../../web/lib/engine.ts";
-const PEAK_CAP_BYTES = 768 * 1024 * 1024;
 
 // Cases the studio must be able to serve, sized at and below each lane's limit.
 const CASES = [
@@ -50,10 +50,11 @@ for (const { label, w, h, ch, scale } of CASES) {
   }
   const grown = peak - before;
   const est = EST(w, h, scale);
-  // The estimate must not under-count the measured growth. Over-counting is
-  // safe (it refuses early); under-counting is what lets an OOM through.
-  const ok = est >= grown;
-  const admission = est <= PEAK_CAP_BYTES ? "admitted" : "refused";
+  // Two invariants, both required for a case the studio claims to serve:
+  // the estimate must not under-count the measured growth, and the advertised
+  // size must actually be admitted by the ceiling (the 8x cap once exceeded it).
+  const ok = est >= grown && est <= PEAK_CAP_BYTES;
+  const admission = est <= PEAK_CAP_BYTES ? "admitted" : "REFUSED";
   console.log(
     `  ${label} ${w}x${h} ch${ch} ${scale}x: measured ${(grown / 1048576).toFixed(0)}MB, ` +
       `estimate ${(est / 1048576).toFixed(0)}MB (${admission}) ${ok ? "ok" : "UNDER-COUNTS"}`,
@@ -106,7 +107,8 @@ for (const scale of [2, 3, 4]) {
   );
   if (!ok) failed++;
 }
-if (tiledPeakBytes(4) > PEAK_CAP_BYTES) {
+// The bound that matters for a tiled 4x run: lanes x one padded tile.
+if (tiledPeakBytes(PADDED_TILE, PADDED_TILE, 4) > PEAK_CAP_BYTES) {
   console.error("MEMORY FAIL: the 4x tiled bound exceeds the ceiling even at one lane");
   failed++;
 }

@@ -10,13 +10,15 @@
 // to a recursive scan of .next/static, and finally to chunk names scraped from
 // Build manifests. If nothing is found, the deploy still passes (best-effort
 // precache; offline stays degraded, nothing crashes).
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 const webDir = path.resolve(import.meta.dirname, "..");
 const nextDir = path.join(webDir, ".next");
 const swPath = path.join(webDir, "public", "sw.js");
-const MANUAL = ["/", "/wasm/core.js", "/wasm/core.wasm", "/favicon.ico", "/icon.svg"];
+// The manifest is linked by the shell and needed for install metadata offline.
+const MANUAL = ["/", "/wasm/core.js", "/wasm/core.wasm", "/favicon.ico", "/icon.svg", "/manifest.webmanifest"];
 
 const log = (...m) => console.log("[sw-precache]", ...m);
 
@@ -75,11 +77,30 @@ function discover() {
   if (fs.existsSync(chunksDir)) {
     const refs = fs
       .readdirSync(chunksDir)
-      .filter((f) => f.endsWith(".js"))
+      .filter((f) => f.endsWith(".js") || f.endsWith(".css"))
       .sort()
       .map((f) => `static/chunks/${f}`);
-    log(`discovery: .next/static/chunks (${refs.length} files)`);
-    return { refs, canRead };
+    // Self-hosted fonts live under static/media; without them offline reload
+    // falls back to a system font (the shell still renders).
+    const mediaDir = path.join(nextDir, "static", "media");
+    if (fs.existsSync(mediaDir)) {
+      const walkMedia = (dir) => {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+          const p = path.join(dir, e.name);
+          if (e.isDirectory()) walkMedia(p);
+          else if (/\.(woff2?|ttf)$/.test(e.name))
+            refs.push(path.relative(nextDir, p).split(path.sep).join("/"));
+        }
+      };
+      walkMedia(mediaDir);
+    }
+    // Only short-circuit when the directory actually yielded assets: an empty
+    // (or cleaned) chunks dir must fall through to the scan/manifest paths
+    // instead of keeping the committed precache list forever.
+    if (refs.length) {
+      log(`discovery: .next/static/chunks (${refs.length} files)`);
+      return { refs, canRead };
+    }
   }
 
   const scanned = scanStatic().map((abs) => path.relative(nextDir, abs).split(path.sep).join("/"));
@@ -175,11 +196,39 @@ const sw = fs.readFileSync(swPath, "utf8");
 // case for a repeated build (same chunk hashes), and must not be reported as a
 // missing line. Checking the pattern first keeps the two failures distinct.
 const pattern = /^const PRECACHE = .*$/m;
+const cachePattern = /^const CACHE = .*$/m;
 if (!pattern.test(sw)) throw new Error("PRECACHE line not found in sw.js");
-const merged = sw.replace(pattern, `const PRECACHE = ${JSON.stringify(entries)};`);
+if (!cachePattern.test(sw)) throw new Error("CACHE line not found in sw.js");
+
+// Content-derived cache generation. The URL list alone does not change when
+// the wasm at its stable URL is rebuilt (same filename, new bytes), and a
+// cache-first SW would then serve the old engine forever. Hash the bytes of
+// every entry that resolves to a file, plus the URLs themselves.
+function generation() {
+  const hash = crypto.createHash("sha256");
+  for (const url of [...entries].sort()) {
+    hash.update(url).update("\0");
+    const clean = url.split("#")[0];
+    let file = null;
+    if (clean.startsWith("/_next/")) file = path.join(nextDir, clean.slice("/_next/".length));
+    else if (clean !== "/" && clean.startsWith("/")) file = path.join(webDir, "public", clean);
+    if (file) {
+      try {
+        hash.update(fs.readFileSync(file));
+      } catch {
+        /* not on disk: the URL is still part of the hash */
+      }
+    }
+  }
+  return "vice-" + hash.digest("hex").slice(0, 12);
+}
+const cacheName = generation();
+const merged = sw
+  .replace(pattern, `const PRECACHE = ${JSON.stringify(entries)};`)
+  .replace(cachePattern, `const CACHE = ${JSON.stringify(cacheName)};`);
 if (merged === sw) {
   log("precache already current; nothing to rewrite");
   process.exit(0);
 }
 fs.writeFileSync(swPath, merged);
-log(`precache merged: ${plain.length} build chunks (total ${entries.length})`);
+log(`precache merged: ${plain.length} build chunks (total ${entries.length}), cache ${cacheName}`);

@@ -18,8 +18,6 @@ struct DescFields {
 
 DescFields compute_descriptors(const std::vector<double>& lr, int w, int h);
 
-// Bilinear sample of an LR field at HR pixel (hx,hy), scale s. Clamped.
-double sample_field(const std::vector<double>& f, int lw, int lh, int hx, int hy, int s);
 
 // H10 artifact analysis (experimental): JPEG-style block grids show up as
 // periodic spikes in adjacent-pixel differences at multiples of 8. The

@@ -3,7 +3,7 @@
 // Three lanes, one per execution shape:
 //   - runTiled8 / runTiled16: inputs too large for the whole-image ceiling are
 //     split into overlapping tiles and scheduled across the pool
-//   - runSingle: bursts, 8x, 16-bit grayscale, small inputs, noisy runs
+//   - runSingle: bursts, 8x, 16-bit sources, small inputs, noisy runs
 //
 // They live outside the hook because they are plain async functions over a
 // worker pool and a progress callback — nothing in them is React. Keeping them
@@ -116,13 +116,17 @@ export async function runTiled8(
       return fresh;
     },
     adapter: {
-      post: (worker, job, attempt, runId) =>
+      post: (worker, job, runId) => {
+        // Always transfer a fresh copy: attempt 0 used to detach the job's own
+        // buffer, so a retry after worker death copied a detached (empty)
+        // array and the tile was reconstructed from uninitialized heap.
+        const pixels = new Uint8ClampedArray(job.pixels);
         worker.postMessage(
           {
             type: "tile",
             id: runId,
             tileId: job.tileId,
-            pixels: attempt === 0 ? job.pixels : new Uint8ClampedArray(job.pixels),
+            pixels,
             pw: job.pw,
             ph: job.ph,
             scale,
@@ -135,8 +139,9 @@ export async function runTiled8(
             py0: job.py0,
             eps: noisyEps > 0 ? noisyEps : undefined,
           },
-          { transfer: [attempt === 0 ? job.pixels.buffer : new Uint8ClampedArray(job.pixels).buffer] },
-        ),
+          { transfer: [pixels.buffer] },
+        );
+      },
       parse: (msg) => {
         const m = msg as { type?: string; id?: number } & Partial<TileReply>;
         if (m.id !== id || m.type !== "tileDone") return null;
@@ -189,8 +194,9 @@ export async function runTiled16(
   const h = input.h;
   const ow = w * scale;
   const oh = h * scale;
-  // Caller only routes RGB/RGBA here (the ranged 16-bit entry has no gray form).
-  const ch = precise.ch as 3 | 4;
+  // The ranged 16-bit entry takes ch = 1 | 3 | 4 (same surface as the whole
+  // image entry), so grayscale tiles too.
+  const ch = precise.ch;
   const ranges = channelRanges16(precise.samples, ch);
 
   const jobs: TileJob16[] = [];
@@ -230,8 +236,10 @@ export async function runTiled16(
       return fresh;
     },
     adapter: {
-      post: (worker, job, attempt, runId) => {
-        const samples = attempt === 0 ? job.samples : new Uint16Array(job.samples);
+      post: (worker, job, runId) => {
+        // Fresh copy per attempt (see the 8-bit lane): the stored job must
+        // survive a worker death so the retry has real pixels to send.
+        const samples = new Uint16Array(job.samples);
         worker.postMessage(
           {
             type: "tile16",
@@ -305,16 +313,14 @@ export async function runSingle(
       worker.removeEventListener("message", onMsg);
       worker.removeEventListener("error", onErr);
       clearTimeout(timer);
-      ctx.rejectRef.current = null;
+      // Only clear the slot if it is still this run's: a cancelled run's timer
+      // fires later and used to null out the NEXT run's reject function.
+      if (ctx.rejectRef.current === reject) ctx.rejectRef.current = null;
     };
     const onMsg = (ev: MessageEvent) => {
       if (settled) return;
       const m = ev.data;
       if (m.id !== id) return;
-      if (m.type === "progress") {
-        ctx.setProgress(m.done, m.total);
-        return;
-      }
       settled = true;
       cleanup();
       if (m.type === "error") reject(new Error(m.message));
@@ -324,6 +330,11 @@ export async function runSingle(
       if (settled) return;
       settled = true;
       cleanup();
+      // A worker that errored is not safe to reuse: repair its pool slot so
+      // every later whole-image job does not inherit a wedged instance.
+      const idx = ctx.workersRef.current.indexOf(worker);
+      if (idx >= 0) ctx.workersRef.current[idx] = ctx.spawnWorker();
+      worker.terminate();
       reject(new Error(ev.message || "Worker error during upscale"));
     };
     worker.addEventListener("message", onMsg);

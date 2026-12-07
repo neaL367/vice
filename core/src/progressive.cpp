@@ -12,6 +12,8 @@ ProgressiveResult reconstruct_progressive(const std::vector<double>& y, int lw, 
                                           const DeblockParams* deblock) {
   if (target_scale != 2 && target_scale != 4 && target_scale != 8)
     throw std::invalid_argument("target_scale must be 2, 4, or 8");
+  if (lw <= 0 || lh <= 0 || iters < 0 || y.size() != (size_t)lw * lh)
+    throw std::invalid_argument("bad dims");
   ProgressiveResult out;
   std::vector<double> prior;
   bool have_prior = false;

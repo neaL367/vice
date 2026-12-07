@@ -6,18 +6,13 @@ const core = await createCore();
 const malloc = core._malloc;
 const free = core._free;
 const HEAPU8 = core.HEAPU8;
-const ascii = (s) => {
-  const bytes = [];
-  for (const c of s) bytes.push(c.charCodeAt(0));
-  return bytes;
-};
-const ccall = (name, ret, args, vals) => {
+const ccall = (name, vals) => {
   const fn = core["_" + name];
   if (typeof fn !== "function") throw new Error("missing export _" + name);
   return fn(...vals);
 };
 
-const abi = ccall("vice_abi_version", "number", [], []);
+const abi = ccall("vice_abi_version", []);
 if (abi !== 10) throw new Error("ABI mismatch: " + abi);
 console.log("abi=10 ok");
 
@@ -33,7 +28,7 @@ const pin = malloc(inp.length);
 HEAPU8.set(inp, pin);
 const outLen = W * S * H * S * 4;
 const pout = malloc(outLen);
-const rc = ccall("vice_upscale", "number", [], [pin, W, H, 4, S, pout]);
+const rc = ccall("vice_upscale", [pin, W, H, 4, S, pout]);
 if (rc !== 0) throw new Error("upscale failed: " + rc);
 const out = HEAPU8.slice(pout, pout + outLen);
 const resid = core._vice_last_residual();
@@ -70,7 +65,7 @@ free(pout);
   HEAPU8.set(in8, p8);
   const o8len = W8 * S8 * H8 * S8 * 3;
   const q8 = malloc(o8len);
-  const rc8 = ccall("vice_upscale_progressive", "number", [], [p8, W8, H8, 3, S8, q8]);
+  const rc8 = ccall("vice_upscale_progressive", [p8, W8, H8, 3, S8, q8]);
   if (rc8 !== 0) throw new Error("progressive failed: " + rc8);
   const out8 = HEAPU8.slice(q8, q8 + o8len);
   const r8 = core._vice_last_residual();
@@ -104,7 +99,7 @@ free(pout);
   HEAPU8.set(in4, p4);
   const o4len = W4 * S4 * H4 * S4 * 3;
   const q4 = malloc(o4len);
-  const rc4 = ccall("vice_upscale", "number", [], [p4, W4, H4, 3, S4, q4]);
+  const rc4 = ccall("vice_upscale", [p4, W4, H4, 3, S4, q4]);
   if (rc4 !== 0) throw new Error("upscale 4x failed: " + rc4);
   const out4 = HEAPU8.slice(q4, q4 + o4len);
   const r4 = core._vice_last_residual();

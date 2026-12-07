@@ -35,7 +35,8 @@ export interface ExifIso {
  * folder of ISO-tagged photos and prints the constant to use; its --selftest
  * first quantifies the estimator's own bias (JPEG blocking reads +23% high).
  * Treat over-declaration as the risk to avoid: it costs ~0.19 dB on a clean
- * image, so the UI only auto-arms at ISO 800 and always shows the toggle.
+ * image, so the UI never auto-arms the mode and always shows the eps it would
+ * apply next to the toggle.
  */
 export function epsFromIso(iso: number): number {
   if (!Number.isFinite(iso) || iso <= 0) return 0;
@@ -124,7 +125,10 @@ export async function readIsoFromFile(file: File): Promise<ExifIso | null> {
   if (head[0] === 0x89 && head[1] === 0x50) {
     let off = 8;
     while (off + 12 <= head.length) {
-      const len = (head[off] << 24) | (head[off + 1] << 16) | (head[off + 2] << 8) | head[off + 3];
+      // Unsigned, like png.ts's u32: a signed length >= 0x80000000 made
+      // `off += 12 + len` add zero (or move backwards) and loop forever on a
+      // crafted file. With >>> 0, off strictly increases by at least 12.
+      const len = ((head[off] << 24) | (head[off + 1] << 16) | (head[off + 2] << 8) | head[off + 3]) >>> 0;
       const type = String.fromCharCode(head[off + 4], head[off + 5], head[off + 6], head[off + 7]);
       if (type === "eXIf") {
         const iso = parseExifIso(head.subarray(off + 8, off + 8 + len));

@@ -3,19 +3,6 @@
 
 namespace vice {
 
-std::vector<double> laplacian(const std::vector<double>& d, int w, int h) {
-  std::vector<double> out(d.size(), 0.0);
-  for (int y = 0; y < h; y++)
-    for (int x = 0; x < w; x++) {
-      const int xm = x > 0 ? x - 1 : x, xp = x < w - 1 ? x + 1 : x;
-      const int ym = y > 0 ? y - 1 : y, yp = y < h - 1 ? y + 1 : y;
-      const size_t i = (size_t)y * w + x;
-      out[i] = 4 * d[i] - d[(size_t)y * w + xm] - d[(size_t)y * w + xp] - d[(size_t)ym * w + x] -
-               d[(size_t)yp * w + x];
-    }
-  return out;
-}
-
 void laplacian_into(const std::vector<double>& d, int w, int h, std::vector<double>& out) {
   if (out.size() != d.size()) out.assign(d.size(), 0.0);
   for (int y = 0; y < h; y++)
@@ -26,6 +13,12 @@ void laplacian_into(const std::vector<double>& d, int w, int h, std::vector<doub
       out[i] = 4 * d[i] - d[(size_t)y * w + xm] - d[(size_t)y * w + xp] - d[(size_t)ym * w + x] -
                d[(size_t)yp * w + x];
     }
+}
+
+std::vector<double> laplacian(const std::vector<double>& d, int w, int h) {
+  std::vector<double> out;
+  laplacian_into(d, w, h, out);
+  return out;
 }
 
 namespace {
@@ -85,7 +78,6 @@ RegMaps regularization_maps(const std::vector<double>& lr, int lw, int lh, int s
 void regularization_step(const std::vector<double>& x, int w, int h, const RegMaps& m,
                          double eta1, double eta2, std::vector<double>& out, RegScratch& scratch) {
   if (out.size() != x.size()) out.assign(x.size(), 0.0);
-  else std::fill(out.begin(), out.end(), 0.0);
 
   if (eta1 != 0.0) {
     laplacian_into(x, w, h, scratch.lap);
@@ -112,6 +104,10 @@ void regularization_step(const std::vector<double>& x, int w, int h, const RegMa
         over = x[i] - m.loHR[i];
       out[i] = two_eta2 * m.vEdge[i] * over;
     }
+  } else {
+    // No active penalty: the contract is a zero correction. Both branches above
+    // overwrite every element, so this fill only runs when neither is active.
+    std::fill(out.begin(), out.end(), 0.0);
   }
 }
 

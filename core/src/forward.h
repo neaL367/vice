@@ -10,7 +10,7 @@ std::vector<double> box_downsample(const std::vector<double>& hr, int w, int h, 
 void box_downsample_into(const std::vector<double>& hr, int w, int h, int s,
                          std::vector<double>& out);
 
-// Full forward simulation DHx (H = identity in product v1).
+// H = identity in product v1 (the forward model is the box operator above).
 //
 // H11 (PSF-aware forward model, evaluated 2026-11, verdict: SHELVED — not
 // shippable without a blur estimator). H = identity is the engine's weakest
@@ -38,7 +38,6 @@ void box_downsample_into(const std::vector<double>& hr, int w, int h, int s,
 // a spectral/statistical estimator that does not exist yet. Cost is also 10x
 // (48 passes with two blurs each, 1.47 s vs 0.14 s per 768x512 at 2x).
 // Reproduce: .scratch/probe/psf_experiment.cpp + psfsweep.mjs/psfsigma.mjs.
-std::vector<double> simulate_forward(const std::vector<double>& hr, int w, int h, int s);
 
 // RMS residual ‖DHx − y‖ over LR pixels.
 double forward_residual(const std::vector<double>& hr, int w, int h, const std::vector<double>& lr,

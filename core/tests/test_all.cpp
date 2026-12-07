@@ -1,6 +1,7 @@
 // vice_tests: contract gates mirroring research/ref tests + TS cross-numbers.
 // Prints one line per check; exit 0 iff all pass.
 #include <cmath>
+#include <climits>
 #include <cstdio>
 #include <utility>
 #include <vector>
@@ -55,6 +56,32 @@ int main() {
     double mx = -1e9, mn = 1e9;
     for (double v : l) { mx = std::max(mx, v); mn = std::min(mn, v); }
     CHECK(mx > 255.0 && mn < 0.0);
+  }
+
+  // Mirror totality at tiny sizes: the tap mirror must stay in range for every
+  // kernel even when a dimension is 1 or 2 (the old fold returned -1 / n).
+  // Constants are the invariant an OOB tap also happens to preserve, so this
+  // gate is paired with the ASAN build in CI rather than relied on alone.
+  for (int tw : {1, 2, 3}) {
+    for (int th : {1, 2, 3}) {
+      std::vector<double> c((size_t)tw * th, 77.0);
+      for (auto k : {vice::Kernel::Nearest, vice::Kernel::Bilinear, vice::Kernel::Bicubic,
+                     vice::Kernel::Mitchell, vice::Kernel::Lanczos2, vice::Kernel::Lanczos3}) {
+        auto o = vice::upsample(c, tw, th, 2, k);
+        double worst = 0.0;
+        for (double v : o) worst = std::max(worst, std::fabs(v - 77.0));
+        CHECK(worst < 1e-9);
+      }
+    }
+  }
+
+  // The C ABI rejects dimensions whose scaled products would overflow int,
+  // before any pointer arithmetic or allocation.
+  {
+    std::vector<unsigned char> tiny(4, 0);
+    std::vector<unsigned char> tinyOut(64, 0);
+    CHECK(vice_upscale(tiny.data(), INT_MAX / 2 + 1, 1, 1, 2, tinyOut.data()) == -1);
+    CHECK(vice_upscale(tiny.data(), 1, INT_MAX / 2 + 1, 1, 2, tinyOut.data()) == -1);
   }
 
   // Projection exactness + residual gate (mirrors forward.test.ts).
@@ -119,6 +146,65 @@ int main() {
     CHECK(vice_last_residual() < 1e-5);
     CHECK(vice_upscale(nullptr, 8, 8, 4, 2, out.data()) == -1);
     CHECK(vice_upscale(in.data(), 8, 8, 4, 5, out.data()) == -1);
+  }
+
+  // Scale 3 / degenerate dims / bad scale. These were never exercised: 3 is the
+  // only non-power-of-two scale (generic box loops), 1-pixel dimensions make a
+  // descriptor gradient span zero, and scale 0 reaches the dimension guard.
+  {
+    const int w3 = 5, h3 = 3, s3 = 3;
+    std::vector<unsigned char> in3((size_t)w3 * h3 * 3);
+    for (size_t i = 0; i < in3.size(); i++) in3[i] = (unsigned char)((i * 37 + 11) & 255);
+    std::vector<unsigned char> out3((size_t)w3 * s3 * h3 * s3 * 3, 0);
+    CHECK(vice_upscale(in3.data(), w3, h3, 3, s3, out3.data()) == 0);
+    CHECK(vice_last_residual() < 1e-5);
+    long bad = 0;
+    for (int by = 0; by < h3; by++)
+      for (int bx = 0; bx < w3; bx++)
+        for (int c = 0; c < 3; c++) {
+          long sum = 0;
+          for (int dy = 0; dy < s3; dy++)
+            for (int dx = 0; dx < s3; dx++)
+              sum += out3[(((size_t)by * s3 + dy) * w3 * s3 + bx * s3 + dx) * 3 + c];
+          if (sum != (long)s3 * s3 * in3[((size_t)by * w3 + bx) * 3 + c]) bad++;
+        }
+    CHECK(bad == 0);
+
+    // 1-pixel dimension (non-constant, so descriptors actually run).
+    for (auto [tw, th] : {std::pair{1, 4}, std::pair{4, 1}, std::pair{1, 1}}) {
+      std::vector<unsigned char> in1((size_t)tw * th * 3);
+      for (size_t i = 0; i < in1.size(); i++) in1[i] = (unsigned char)((i * 53 + 7) & 255);
+      std::vector<unsigned char> out1((size_t)tw * 2 * th * 2 * 3, 0);
+      CHECK(vice_upscale(in1.data(), tw, th, 3, 2, out1.data()) == 0);
+      CHECK(std::isfinite(vice_last_residual()) && vice_last_residual() < 1e-5);
+      long bad1 = 0;
+      for (int by = 0; by < th; by++)
+        for (int bx = 0; bx < tw; bx++)
+          for (int c = 0; c < 3; c++) {
+            long sum = 0;
+            for (int dy = 0; dy < 2; dy++)
+              for (int dx = 0; dx < 2; dx++)
+                sum += out1[(((size_t)by * 2 + dy) * tw * 2 + bx * 2 + dx) * 3 + c];
+            if (sum != 4L * in1[((size_t)by * tw + bx) * 3 + c]) bad1++;
+          }
+      CHECK(bad1 == 0);
+    }
+
+    // Scale 0 is rejected before any division by it.
+    {
+      std::vector<unsigned char> one(4, 0), oneOut(16, 0);
+      CHECK(vice_upscale(one.data(), 2, 2, 1, 0, oneOut.data()) == -1);
+    }
+
+    // Progressive at 2 and 4 (only 8 was covered).
+    {
+      std::vector<unsigned char> in4(4 * 4 * 3), out4(16 * 16 * 3);
+      for (size_t i = 0; i < in4.size(); i++) in4[i] = (unsigned char)((i * 29 + 3) & 255);
+      CHECK(vice_upscale_progressive(in4.data(), 4, 4, 3, 2, out4.data()) == 0);
+      CHECK(vice_last_residual() < 1e-5);
+      CHECK(vice_upscale_progressive(in4.data(), 4, 4, 3, 4, out4.data()) == 0);
+      CHECK(vice_last_residual() < 1e-5);
+    }
   }
 
   // Progressive contracts (mirrors progressive.test.ts): every stage residual

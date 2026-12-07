@@ -36,6 +36,11 @@ export function verifyBlockSums(
   scale: number,
   channels = 4,
 ): VerifyResult {
+  if (!Number.isInteger(scale) || scale < 1) throw new Error("verify: bad scale");
+  if (output.w !== input.w * scale || output.h !== input.h * scale)
+    throw new Error(
+      `verify: output ${output.w}x${output.h} does not match ${input.w}x${input.h} at ${scale}x`,
+    );
   const { w, h } = input;
   let blocks = 0;
   let off = 0;
@@ -55,13 +60,17 @@ export function verifyBlockSums(
         }
         const delta = Math.abs(sum * inv - input.data[(by * w + bx) * channels + c]);
         blocks++;
-        if (delta > 0) off++;
-        sumAbs += delta;
-        if (delta > maxDelta) maxDelta = delta;
+        // A non-finite delta means an out-of-bounds read; never report that as
+        // "exact" just because NaN compares false against every threshold.
+        if (!Number.isFinite(delta) || delta > 0) off++;
+        if (Number.isFinite(delta)) {
+          sumAbs += delta;
+          if (delta > maxDelta) maxDelta = delta;
+        }
       }
     }
   }
-  return { blocks, off, maxDelta, meanAbsDelta: blocks ? sumAbs / blocks : 0, exact: maxDelta === 0 };
+  return { blocks, off, maxDelta, meanAbsDelta: blocks ? sumAbs / blocks : 0, exact: off === 0 };
 }
 
 /** Same check for 16-bit samples, exact at 16-bit granularity. */
@@ -70,6 +79,11 @@ export function verifyBlockSums16(
   input: { data: Uint16Array; w: number; h: number; ch: number },
   scale: number,
 ): VerifyResult {
+  if (!Number.isInteger(scale) || scale < 1) throw new Error("verify: bad scale");
+  if (output.w !== input.w * scale || output.h !== input.h * scale)
+    throw new Error(
+      `verify: output ${output.w}x${output.h} does not match ${input.w}x${input.h} at ${scale}x`,
+    );
   const ch = input.ch;
   let blocks = 0, off = 0, maxDelta = 0, sumAbs = 0;
   const inv = 1 / (scale * scale);
@@ -83,11 +97,13 @@ export function verifyBlockSums16(
         }
         const delta = Math.abs(sum * inv - input.data[(by * input.w + bx) * ch + c]);
         blocks++;
-        if (delta > 0) off++;
-        sumAbs += delta;
-        if (delta > maxDelta) maxDelta = delta;
+        if (!Number.isFinite(delta) || delta > 0) off++;
+        if (Number.isFinite(delta)) {
+          sumAbs += delta;
+          if (delta > maxDelta) maxDelta = delta;
+        }
       }
     }
   }
-  return { blocks, off, maxDelta, meanAbsDelta: blocks ? sumAbs / blocks : 0, exact: maxDelta === 0 };
+  return { blocks, off, maxDelta, meanAbsDelta: blocks ? sumAbs / blocks : 0, exact: off === 0 };
 }

@@ -13,6 +13,7 @@
 //
 // Run: node tools/wasm/lane-check.mjs
 import {
+  PADDED_TILE,
   PEAK_CAP_BYTES,
   estimatePeakBytes,
   fitsEightX,
@@ -57,7 +58,7 @@ for (const s of [2, 3, 4]) {
   const lanes = maxTilingLanes(s);
   check(lanes >= 1 && lanes <= 8, `${s}x: lane count ${lanes} within 1..8`);
   check(
-    lanes * estimatePeakBytes(544, 544, s) <= PEAK_CAP_BYTES,
+    lanes * estimatePeakBytes(PADDED_TILE, PADDED_TILE, s) <= PEAK_CAP_BYTES,
     `${s}x: ${lanes} lanes stay under the ${PEAK_CAP_BYTES / 1048576}MB ceiling`,
   );
 }
@@ -66,7 +67,7 @@ for (const s of [2, 3, 4]) {
 check(tileCount(700, 520) === 4, "700x520 needs 4 tiles");
 check(tileCount(256, 256) === 1, "256x256 needs 1 tile");
 check(
-  tiledPeakBytes(700, 520, 4) <= 4 * estimatePeakBytes(544, 544, 4),
+  tiledPeakBytes(700, 520, 4) <= 4 * estimatePeakBytes(PADDED_TILE, PADDED_TILE, 4),
   "a 4-tile image is not charged for more lanes than it has tiles",
 );
 

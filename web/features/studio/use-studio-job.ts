@@ -53,10 +53,30 @@ export function useStudioJob() {
   // unwind instead of parking worker memory forever.
   const rejectRef = useRef<((reason: Error) => void) | null>(null);
   const [, startTransition] = useTransition();
+  // Readable current job inside callbacks without stale closures. Declared
+  // before every callback that reads it; assigned in an effect (never during
+  // render) so upscale always sees the latest job.
+  const curRef = useRef(job);
+  useEffect(() => {
+    curRef.current = job;
+  }, [job]);
 
   function ensurePool(): Worker[] {
     if (workersRef.current.length === 0) workersRef.current = createWorkerPool();
     return workersRef.current;
+  }
+
+  // Invalidate the in-flight run (if any) before a transition that abandons it.
+  // Without this, a `done` transition queued before the reset/new image commits
+  // afterwards and resurrects the old workspace; the id check in upscale() then
+  // drops that stale result.
+  function abandonIfWorking() {
+    if (curRef.current.kind !== "working") return;
+    rejectRef.current?.(new Error("cancelled"));
+    rejectRef.current = null;
+    for (const w of workersRef.current) w.terminate();
+    workersRef.current = [];
+    idRef.current++;
   }
 
   useEffect(() => {
@@ -77,14 +97,15 @@ export function useStudioJob() {
   }, []);
 
   function openImage(input: StudioImage, name: string) {
+    abandonIfWorking();
     startTransition(() => {
       setJob({ kind: "ready", input, name, frames: null });
     });
   }
 
   function openBurst(images: { image: StudioImage; name: string }[]) {
-    const first = images[0];
-    for (const { image } of images)
+    abandonIfWorking();
+    const first = images[0];    for (const { image } of images)
       if (image.w !== first.image.w || image.h !== first.image.h)
         throw new Error("Burst frames must share dimensions.");
     for (const { image } of images)
@@ -101,6 +122,7 @@ export function useStudioJob() {
   }
 
   function reset() {
+    abandonIfWorking();
     setJob({ kind: "idle" });
   }
 
@@ -129,20 +151,26 @@ export function useStudioJob() {
       workersRef,
       rejectRef,
       setProgress: (done: number, total: number) =>
-        setJob((j) => (j.kind === "working" ? { ...j, progress: { done, total } } : j)),
+        setJob((j) =>
+          j.kind === "working" && idRef.current === id ? { ...j, progress: { done, total } } : j,
+        ),
       spawnWorker: spawnOneWorker,
     };
 
     try {
       let done: WorkerDone | WorkerDone16;
 
-      if (precise && precise.ch !== 1 && scale !== 8 && needsTiling(input.w, input.h, scale)) {
+      if (precise && scale !== 8 && needsTiling(input.w, input.h, scale)) {
         done = await runTiled16(ctx, precise, input, scale, id);
       } else if (scale !== 8 && !frames && !precise && needsTiling(input.w, input.h, scale)) {
         done = await runTiled8(ctx, input, scale, id, noisyEps);
       } else {
         done = await runSingle(ctx, input, scale, id, frames, precise, noisyEps);
       }
+
+      // Superseded while running (reset, new image, cancel): drop the result
+      // instead of letting a queued transition resurrect the old workspace.
+      if (idRef.current !== id) return;
 
       // 16-bit results arrive as full-depth samples. The studio keeps an 8-bit
       // preview for the viewport and the samples for export, so the comparison
@@ -180,6 +208,7 @@ export function useStudioJob() {
       // cancel()/unmount reject with an owned message and already set the
       // right state; surfacing it again here would overwrite that state.
       if (e instanceof Error && (e.message === "cancelled" || e.message === "unmounted")) return;
+      if (idRef.current !== id) return;
       startTransition(() => {
         if (!mountedRef.current) return;
         setJob({
@@ -200,8 +229,11 @@ export function useStudioJob() {
     // then drop the pool. Catch above swallows the owned reason.
     rejectRef.current?.(new Error("cancelled"));
     rejectRef.current = null;
+    idRef.current++;
     for (const w of workersRef.current) w.terminate();
-    workersRef.current = createWorkerPool();
+    // Lazy: the pool respawns on the next run (ensurePool), so cancelling does
+    // not eagerly create eight workers the user may never use.
+    workersRef.current = [];
     startTransition(() => {
       setJob({
         kind: "ready",
@@ -213,12 +245,9 @@ export function useStudioJob() {
   }
 
   // Readable current job inside callbacks without stale closures.
-  // Assigned in an effect (never during render) so upscale always sees
-  // the latest job; events fire after effects, so this is always fresh.
-  const curRef = useRef(job);
-  useEffect(() => {
-    curRef.current = job;
-  }, [job]);
+  // (Declared above with the other hooks; the effect that keeps it fresh runs
+  // after every job change, and events fire after effects, so it is always
+  // current when a callback reads it.)
 
   return { job, openImage, openBurst, reset, upscale, cancel };
 }
