@@ -25,8 +25,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import zlib from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { readPNG, boxDown } from "./lib/images.mjs";
 import { psnr, toY } from "./lib/metrics.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -52,55 +52,8 @@ if (scalesArg >= 0 && !/^\d+(,\d+)*$/.test(argv[scalesArg + 1] ?? "")) {
 }
 const SCALES = scalesArg >= 0 ? argv[scalesArg + 1].split(",").map(Number) : [2, 4];
 
-function readPNG(file) {
-  const buf = fs.readFileSync(file);
-  let off = 8, w = 0, h = 0, depth = 0, colorType = 0;
-  const idat = [];
-  while (off < buf.length) {
-    const len = buf.readUInt32BE(off);
-    const type = buf.toString("ascii", off + 4, off + 8);
-    const data = buf.subarray(off + 8, off + 8 + len);
-    if (type === "IHDR") {
-      w = data.readUInt32BE(0); h = data.readUInt32BE(4);
-      depth = data[8]; colorType = data[9];
-      if (data[12] !== 0) throw new Error(file + ": interlaced PNG unsupported");
-    } else if (type === "IDAT") idat.push(data);
-    else if (type === "IEND") break;
-    off += 12 + len;
-  }
-  if (depth !== 8) throw new Error(file + ": only 8-bit PNG supported");
-  const ch = colorType === 2 ? 3 : colorType === 6 ? 4 : colorType === 0 ? 1 : -1;
-  if (ch < 0) throw new Error(file + ": unsupported color type " + colorType);
-  const raw = zlib.inflateSync(Buffer.concat(idat));
-  const stride = w * ch;
-  const out = new Uint8Array(w * h * ch);
-  let prev = new Uint8Array(stride);
-  let p = 0;
-  for (let y = 0; y < h; y++) {
-    const ft = raw[p++];
-    const cur = new Uint8Array(raw.subarray(p, p + stride));
-    p += stride;
-    for (let i = 0; i < stride; i++) {
-      const a = i >= ch ? cur[i - ch] : 0, b = prev[i], c = i >= ch ? prev[i - ch] : 0;
-      switch (ft) {
-        case 0: break;
-        case 1: cur[i] = (cur[i] + a) & 255; break;
-        case 2: cur[i] = (cur[i] + b) & 255; break;
-        case 3: cur[i] = (cur[i] + ((a + b) >> 1)) & 255; break;
-        case 4: {
-          const pp = a + b - c;
-          const pa = Math.abs(pp - a), pb = Math.abs(pp - b), pc = Math.abs(pp - c);
-          cur[i] = (cur[i] + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
-          break;
-        }
-        default: throw new Error(file + ": bad filter " + ft);
-      }
-    }
-    out.set(cur, y * stride);
-    prev = cur;
-  }
-  return { w, h, ch, data: out };
-}
+// readPNG and boxDown now live in lib/images.mjs (shared with check-noise and
+// run-golden); three copies of a decoder had drifted in filter handling.
 
 
 // Top-decile gradient mask, fixed by the truth so runs are comparable.
@@ -186,19 +139,6 @@ function ssim(out, truth, w, h) {
     }
   }
   return count ? total / count : NaN;
-}
-
-function boxDown(src, w, h, s, ch) {
-  const lw = (w / s) | 0, lh = (h / s) | 0, out = new Float64Array(lw * lh * ch);
-  for (let y = 0; y < lh; y++)
-    for (let x = 0; x < lw; x++)
-      for (let c = 0; c < ch; c++) {
-        let acc = 0;
-        for (let dy = 0; dy < s; dy++)
-          for (let dx = 0; dx < s; dx++) acc += src[((y * s + dy) * w + x * s + dx) * ch + c];
-        out[(y * lw + x) * ch + c] = acc / (s * s);
-      }
-  return { d: out, w: lw, h: lh };
 }
 
 // --- fixed-kernel baselines (report only) -------------------------------
@@ -335,20 +275,21 @@ for (const file of files) {
   for (const s of SCALES) {
     if (w % s || h % s) continue;
     const lr = boxDown(img.data, w, h, s, ch);
-    const bytes = Uint8Array.from(lr.d, (x) => Math.max(0, Math.min(255, Math.round(x))));
-    const r = upscale(bytes, lr.w, lr.h, ch, s);
+    const lw = w / s, lh = h / s;
+    const bytes = Uint8Array.from(lr, (x) => Math.max(0, Math.min(255, Math.round(x))));
+    const r = upscale(bytes, lw, lh, ch, s);
     const y = toY(r.out, ch);
     const key = file.replace(/\.png$/, "") + "@" + s + "x";
     // Exact-sum contract must hold on every case, or nothing else means much.
     let sumErr = 0;
-    for (let by = 0; by < lr.h; by++)
-      for (let bx = 0; bx < lr.w; bx++)
+    for (let by = 0; by < lh; by++)
+      for (let bx = 0; bx < lw; bx++)
         for (let c = 0; c < ch; c++) {
           let acc = 0;
           for (let dy = 0; dy < s; dy++)
             for (let dx = 0; dx < s; dx++)
               acc += r.out[((by * s + dy) * r.ow + bx * s + dx) * ch + c];
-          sumErr = Math.max(sumErr, Math.abs(acc - s * s * bytes[(by * lr.w + bx) * ch + c]));
+          sumErr = Math.max(sumErr, Math.abs(acc - s * s * bytes[(by * lw + bx) * ch + c]));
         }
     let kernels = null;
     if (BASELINES_MODE) {

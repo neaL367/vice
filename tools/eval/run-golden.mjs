@@ -6,7 +6,8 @@
 //   node tools/eval/run-golden.mjs           # run regression check
 //   node tools/eval/run-golden.mjs --update  # regenerate baselines.json
 
-import { createRequire } from "module";
+import { psnr } from "./lib/metrics.mjs";
+import { boxDown } from "./lib/images.mjs";
 import { fileURLToPath } from "url";
 import { readFileSync, writeFileSync, existsSync } from "fs";
 import { join, dirname } from "path";
@@ -94,30 +95,9 @@ function upscale(input, w, h, ch, scale, progressive = false) {
 // ---------------------------------------------------------------------------
 
 /**
- * Box-downsample `data` (Uint8Array, width=w*s, height=h*s, ch channels)
- * back to w×h using s×s averaging. Returns Float64Array.
- */
-function boxDownsample(data, w, h, s, ch) {
-  const ow = w / s, oh = h / s;
-  // data is the upscaled output: its actual dimensions are ow*s × oh*s = w × h
-  // But the caller passes w=upscaled_width and h=upscaled_height, s=scale.
-  // So ow and oh are the *original* dimensions.
-  const out = new Float64Array(ow * oh * ch);
-  for (let y = 0; y < oh; y++)
-    for (let x = 0; x < ow; x++)
-      for (let c = 0; c < ch; c++) {
-        let sum = 0;
-        for (let dy = 0; dy < s; dy++)
-          for (let dx = 0; dx < s; dx++)
-            sum += data[((y * s + dy) * w + x * s + dx) * ch + c];
-        out[(y * ow + x) * ch + c] = sum / (s * s);
-      }
-  return out;
-}
-
-/**
  * Compute PSNR between box-downsampled upscaled output and original input.
- * Returns Infinity when MSE === 0.
+ * Returns Infinity when MSE === 0. The box operator and the PSNR formula are
+ * shared with the other gates; a third copy had drifted in edge cases.
  *
  * @param {Uint8Array} upscaled   - upscaled pixel buffer (w*s × h*s × ch)
  * @param {Uint8Array} original   - original input (w × h × ch)
@@ -127,16 +107,9 @@ function boxDownsample(data, w, h, s, ch) {
  * @param {number} ch             - channels
  */
 function computePSNR(upscaled, original, w, h, scale, ch) {
-  const downsampled = boxDownsample(upscaled, w * scale, h * scale, scale, ch);
-  let mse = 0;
-  const n = w * h * ch;
-  for (let i = 0; i < n; i++) {
-    const diff = downsampled[i] - original[i];
-    mse += diff * diff;
-  }
-  mse /= n;
-  if (mse === 0) return Infinity;
-  return 10 * Math.log10(255 * 255 / mse);
+  // `boxDown` expects the SOURCE geometry (w,h); the upscaled buffer is w*s×h*s.
+  const downsampled = boxDown(upscaled, w * scale, h * scale, scale, ch);
+  return psnr(downsampled, original);
 }
 
 // ---------------------------------------------------------------------------

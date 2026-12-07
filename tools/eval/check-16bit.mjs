@@ -12,9 +12,9 @@
 // Exits 1 if exact 16-bit block sums break, the forward residual rises above
 // 1e-5, or the 16-bit path fails to beat the 8-bit path by 1 dB.
 
-import { pathToFileURL } from "node:url";
+import { psnr16 } from "./lib/metrics.mjs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WASM = path.join(HERE, "../../web/public/wasm/core.js");
@@ -70,16 +70,6 @@ const out8 = up8(lr8, LW, LW, S);
 const out16 = up16(lr16, LW, LW, S);
 const residual = core._vice_last_residual();
 
-function psnr16(get, scale) {
-  let se = 0;
-  for (let y = 0; y < N; y++)
-    for (let x = 0; x < N; x++) {
-      const e = get(y * N + x) * scale - truth[y * N + x];
-      se += e * e;
-    }
-  return 10 * Math.log10((65535 * 65535) / (se / (N * N)));
-}
-
 let sumErr = 0;
 for (let by = 0; by < LW; by++)
   for (let bx = 0; bx < LW; bx++) {
@@ -88,8 +78,10 @@ for (let by = 0; by < LW; by++)
     sumErr = Math.max(sumErr, Math.abs(sum - S * S * lr16[by * LW + bx]));
   }
 
-const p8 = psnr16((i) => out8[i], 257);
-const p16 = psnr16((i) => out16[i], 1);
+// The shared 16-bit PSNR takes two planes; promote the 8-bit result back to
+// its 16-bit grid first (sample * 257), which is what the local getter did.
+const p8 = psnr16(truth, Float64Array.from(out8, (v) => v * 257));
+const p16 = psnr16(truth, Float64Array.from(out16, (v) => v));
 const gain = p16 - p8;
 
 console.log("16-bit pipeline, 2x, sub-8-bit detail (amplitude 180/65535):");

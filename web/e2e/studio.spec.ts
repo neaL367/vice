@@ -1,10 +1,6 @@
 import { expect, test } from "@playwright/test";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { makeBmp } from "./fixtures/bmp";
-
-// This package is ESM ("type": "module"), so __dirname does not exist here.
-const HERE = path.dirname(fileURLToPath(import.meta.url));
+import { PHOTO, PORTRAIT } from "./fixtures/photo";
 
 // Full pipeline: upload → input visible → upscale → result visible.
 test("studio shows input and produces output", async ({ page }) => {
@@ -17,7 +13,7 @@ test("studio shows input and produces output", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("Upscale your image")).toBeVisible();
 
-  const photo = path.resolve(HERE, "../../tools/eval/data/photos/kodim23.png");
+  const photo = PHOTO;
   await page.locator('input[type="file"]').first().setInputFiles(photo);
 
   // Input canvas must carry real (non-blank) pixels.
@@ -95,11 +91,13 @@ test("studio shows input and produces output", async ({ page }) => {
       async () =>
         page.evaluate(() => {
           const c = document.querySelector('[data-role="difference"]') as HTMLCanvasElement | null;
-          if (!c || c.width === 0) return 0;
+          if (!c || c.width !== 1536) return 0;
           const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+          // Green spans the blue→cyan part of the heat map. Red only starts at
+          // amp 64, so sampling it alone reports a blank map for low-diff images.
           let mn = 255;
           let mx = 0;
-          for (let i = 0; i < d.length; i += 4) {
+          for (let i = 1; i < d.length; i += 4) {
             if (d[i] < mn) mn = d[i];
             if (d[i] > mx) mx = d[i];
           }
@@ -116,7 +114,7 @@ test("controls all work without overlap errors", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("/");
-  const photo = path.resolve(HERE, "../../tools/eval/data/photos/kodim23.png");
+  const photo = PHOTO;
   await page.locator('input[type="file"]').first().setInputFiles(photo);
   await page.getByRole("button", { name: "4×", exact: true }).click();
   await expect(page.getByText("3072×2048")).toBeVisible();
@@ -179,7 +177,7 @@ test.describe("mobile touch", () => {
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.goto("/");
-    const photo = path.resolve(HERE, "../../tools/eval/data/photos/kodim23.png");
+    const photo = PHOTO;
     await page.locator('input[type="file"]').first().setInputFiles(photo);
     await page.getByRole("button", { name: "Upscale" }).tap();
     await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90000 });
@@ -204,7 +202,7 @@ test("portrait image fits, layers register, divider moves freely", async ({ page
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("/");
   // kodim04.png is 512x768 portrait.
-  const photo = path.resolve(HERE, "../../tools/eval/data/photos/kodim04.png");
+  const photo = PORTRAIT;
   await page.locator('input[type="file"]').first().setInputFiles(photo);
   await page.getByRole("button", { name: "Upscale" }).click();
   await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90000 });
@@ -252,7 +250,7 @@ test("divider grip drags while zoomed; pan stays clamped", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("/");
-  const photo = path.resolve(HERE, "../../tools/eval/data/photos/kodim23.png");
+  const photo = PHOTO;
   await page.locator('input[type="file"]').first().setInputFiles(photo);
   await page.getByRole("button", { name: "Upscale" }).click();
   await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90000 });
@@ -304,7 +302,7 @@ test("zoom out returns to center; download is full-res output", async ({ page })
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("/");
-  const photo = path.resolve(HERE, "../../tools/eval/data/photos/kodim23.png");
+  const photo = PHOTO;
   await page.locator('input[type="file"]').first().setInputFiles(photo);
   await page.getByRole("button", { name: "Upscale" }).click();
   await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90000 });
@@ -331,7 +329,7 @@ test("zoom out returns to center; download is full-res output", async ({ page })
   const dl = page.waitForEvent("download");
   await page.getByRole("button", { name: /^Download/ }).click();
   const download = await dl;
-  expect(download.suggestedFilename()).toMatch(/kodim23-2x\.png$/);
+  expect(download.suggestedFilename()).toMatch(/vice-e2e-landscape-2x\.png$/);
   const filePath = await download.path();
   const { size } = await import("node:fs").then((fs) => fs.promises.stat(filePath as string));
   // 1536x1024 photographic PNG is hundreds of KB, never a thumbnail.
@@ -342,7 +340,7 @@ test("click opens the native picker and the image displays", async ({ page }) =>
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("/");
-  const photo = path.resolve(HERE, "../../tools/eval/data/photos/kodim23.png");
+  const photo = PHOTO;
   // Real click path (not setInputFiles): the OS dialog must open.
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser", { timeout: 10000 }),
@@ -365,7 +363,7 @@ test("divider spans the image height; Center recovers it at heavy zoom", async (
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("/");
-  const photo = path.resolve(HERE, "../../tools/eval/data/photos/kodim23.png");
+  const photo = PHOTO;
   await page.locator('input[type="file"]').first().setInputFiles(photo);
   await page.getByRole("button", { name: "Upscale" }).click();
   await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90000 });
@@ -448,7 +446,7 @@ test("8x upscale works on small inputs", async ({ page }) => {
 test("8x disables on large inputs", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("Upscale your image")).toBeVisible();
-  const photo = path.resolve(HERE, "../../tools/eval/data/photos/kodim23.png");
+  const photo = PHOTO;
   await page.locator('input[type="file"]').first().setInputFiles(photo);
   const eight = page.getByRole("button", { name: "8×", exact: true });
   await expect(eight).toBeDisabled();
@@ -486,7 +484,7 @@ test("works offline after first load", async ({ page, context }) => {
   try {
     await page.reload();
     await expect(page.getByText("Upscale your image")).toBeVisible({ timeout: 15000 });
-    const photo = path.resolve(HERE, "../../tools/eval/data/photos/kodim23.png");
+    const photo = PHOTO;
     await page.locator('input[type="file"]').first().setInputFiles(photo);
     await page.getByRole("button", { name: "Upscale" }).click();
     await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90000 });
@@ -536,7 +534,7 @@ test("divider hint shows until first drag", async ({ page }) => {
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("/");
   await expect(page.getByText("Upscale your image")).toBeVisible();
-  const photo = path.resolve(HERE, "../../tools/eval/data/photos/kodim23.png");
+  const photo = PHOTO;
   await page.locator('input[type="file"]').first().setInputFiles(photo);
   await page.getByRole("button", { name: "Upscale" }).click();
   await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90000 });
@@ -696,7 +694,7 @@ test("burst refuses 3x and falls back to 2x instead of failing the job", async (
     });
 
   // Arm 3x on a SINGLE image first: it is a legal scale there.
-  const single = path.resolve(HERE, "../../tools/eval/data/photos/kodim23.png");
+  const single = PHOTO;
   await page.locator('input[type="file"]').first().setInputFiles(single);
   await page.getByRole("button", { name: "3×", exact: true }).click();
   await expect(page.getByRole("button", { name: "3×", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -726,7 +724,7 @@ test("verify shows the range guarantee holding on a default-path result", async 
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("/");
-  const photo = path.resolve(HERE, "../../tools/eval/data/photos/kodim23.png");
+  const photo = PHOTO;
   await page.locator('input[type="file"]').first().setInputFiles(photo);
   await page.getByRole("button", { name: "Upscale" }).click();
   await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90_000 });
