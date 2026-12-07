@@ -3,6 +3,7 @@
 #include <cmath>
 #include <climits>
 #include <cstdio>
+#include <random>
 #include <utility>
 #include <vector>
 #include "vice.h"
@@ -1148,6 +1149,157 @@ int main() {
     std::vector<unsigned short> out16((size_t)ow * oh * CH);
     CHECK(vice_upscale_noisy_u16(in16.data(), w, h, CH, s, out16.data(),
                                  std::numeric_limits<double>::quiet_NaN()) == -1);
+  }
+
+  // Property-based fuzz over the C ABI. The gates above state invariants for
+  // fixed cases; this states them for random ones: geometry (including
+  // 1-pixel dimensions, which once produced NaN), channel counts, scales and
+  // content. Seeded, so a failure reproduces exactly; run the ASan build to
+  // turn a memory error into a report instead of a lucky pass.
+  {
+    std::mt19937 rng(0xC0FFEEu);
+    auto rnd = [&](int lo, int hi) { return lo + (int)(rng() % (unsigned)(hi - lo + 1)); };
+    const int chs[3] = {1, 3, 4};
+    int badSums8 = 0, badSums16 = 0, badFinit = 0, badDet = 0, badTile = 0, badNoisy = 0,
+        badBurst = 0, badU16Range = 0;
+    const int CASES = 30;
+    for (int t = 0; t < CASES; t++) {
+      const int w = rnd(1, 16), h = rnd(1, 16);
+      const int ch = chs[rnd(0, 2)];
+      const int s = 2 + rnd(0, 2);  // 2, 3, 4
+      std::vector<unsigned char> in((size_t)w * h * ch);
+      for (auto& v : in) v = (unsigned char)rnd(0, 255);
+      const int ow = w * s, oh = h * s;
+
+      // 8-bit: exact sums, finite residual, determinism.
+      std::vector<unsigned char> out((size_t)ow * oh * ch), again((size_t)ow * oh * ch);
+      if (vice_upscale(in.data(), w, h, ch, s, out.data()) != 0) {
+        badSums8++;
+        continue;
+      }
+      if (!(std::isfinite(vice_last_residual()) && vice_last_residual() < 1e-5)) badFinit++;
+      for (int c = 0; c < ch; c++)
+        for (int by = 0; by < h; by++)
+          for (int bx = 0; bx < w; bx++) {
+            long sum = 0;
+            for (int dy = 0; dy < s; dy++)
+              for (int dx = 0; dx < s; dx++)
+                sum += out[((size_t)(by * s + dy) * ow + bx * s + dx) * ch + c];
+            if (sum != (long)s * s * in[((size_t)by * w + bx) * ch + c]) badSums8++;
+          }
+      if (vice_upscale(in.data(), w, h, ch, s, again.data()) != 0 || again != out) badDet++;
+
+      // Noise mode: succeeds and is deterministic (its sums are waived).
+      {
+        std::vector<unsigned char> nz1((size_t)ow * oh * ch), nz2((size_t)ow * oh * ch);
+        if (vice_upscale_noisy(in.data(), w, h, ch, s, nz1.data(), 3.0) != 0 ||
+            vice_upscale_noisy(in.data(), w, h, ch, s, nz2.data(), 3.0) != 0 || nz1 != nz2)
+          badNoisy++;
+      }
+
+      // Ranged stitching: a horizontal split must reproduce the whole image
+      // inside the valid region, for any split point and scale.
+      {
+        // 2 doubles per channel, up to 4 channels: `ch` here is random, while
+        // the fixed tests that use range[6] are always 3 channels.
+        double range[8];
+        for (int c = 0; c < ch; c++) {
+          unsigned char lo = 255, hi = 0;
+          for (int i = 0; i < w * h; i++) {
+            lo = std::min(lo, in[(size_t)i * ch + c]);
+            hi = std::max(hi, in[(size_t)i * ch + c]);
+          }
+          range[c * 2] = lo;
+          range[c * 2 + 1] = hi;
+        }
+        std::vector<unsigned char> whole((size_t)ow * oh * ch);
+        if (vice_upscale_ranged(in.data(), w, h, ch, s, whole.data(), range) != 0) {
+          badTile++;
+        } else if (w > 1) {
+          const int x0 = rnd(1, w - 1), halo = 16;
+          const int px0 = std::max(0, x0 - halo), px1 = std::min(w, x0 + halo);
+          const int tw = px1 - px0, tow = tw * s;
+          std::vector<unsigned char> tile((size_t)tw * h * ch);
+          for (int y = 0; y < h; y++)
+            for (int x = 0; x < tw; x++)
+              for (int c = 0; c < ch; c++)
+                tile[((size_t)y * tw + x) * ch + c] = in[((size_t)y * w + (px0 + x)) * ch + c];
+          std::vector<unsigned char> tOut((size_t)tow * oh * ch);
+          if (vice_upscale_ranged(tile.data(), tw, h, ch, s, tOut.data(), range) != 0) {
+            badTile++;
+          } else {
+            long mism = 0;
+            for (int y = 0; y < oh; y++)
+              for (int x = 0; x < s; x++)
+                for (int c = 0; c < ch; c++)
+                  if (tOut[((size_t)y * tow + x0 * s - px0 * s + x) * ch + c] !=
+                      whole[((size_t)y * ow + x0 * s + x) * ch + c])
+                    mism++;
+            if (mism != 0) badTile++;
+          }
+        }
+      }
+
+      // 16-bit: exact sums at 16-bit granularity, and the ranged entry with the
+      // data's own range must equal the plain entry exactly.
+      {
+        const int w16 = rnd(1, 8), h16 = rnd(1, 8), s16 = t % 2 ? 2 : 8;
+        std::vector<unsigned short> in16((size_t)w16 * h16 * ch);
+        for (auto& v : in16) v = (unsigned short)rnd(0, 65535);
+        const int o16w = w16 * s16, o16h = h16 * s16;
+        std::vector<unsigned short> out16((size_t)o16w * o16h * ch);
+        std::vector<unsigned short> r16((size_t)o16w * o16h * ch);
+        double range[8];  // 2 per channel, up to 4 channels (see above)
+        for (int c = 0; c < ch; c++) {
+          unsigned short lo = 65535, hi = 0;
+          for (int i = 0; i < w16 * h16; i++) {
+            lo = std::min(lo, in16[(size_t)i * ch + c]);
+            hi = std::max(hi, in16[(size_t)i * ch + c]);
+          }
+          range[c * 2] = lo;
+          range[c * 2 + 1] = hi;
+        }
+        if (vice_upscale_u16(in16.data(), w16, h16, ch, s16, out16.data()) != 0) {
+          badSums16++;
+        } else {
+          for (int c = 0; c < ch; c++)
+            for (int by = 0; by < h16; by++)
+              for (int bx = 0; bx < w16; bx++) {
+                long sum = 0;
+                for (int dy = 0; dy < s16; dy++)
+                  for (int dx = 0; dx < s16; dx++)
+                    sum += out16[((size_t)(by * s16 + dy) * o16w + bx * s16 + dx) * ch + c];
+                if (sum != (long)s16 * s16 * in16[((size_t)by * w16 + bx) * ch + c]) badSums16++;
+              }
+          if (s16 != 8) {
+            if (vice_upscale_ranged_u16(in16.data(), w16, h16, ch, s16, r16.data(), range) != 0 ||
+                r16 != out16)
+              badU16Range++;
+          }
+        }
+      }
+
+      // Burst: two frames of the same size succeed at 2x.
+      {
+        std::vector<unsigned char> f1(in), f2(in);
+        for (auto& v : f2) v = (unsigned char)(v ^ (unsigned char)rnd(0, 7));
+        const unsigned char* ins[2] = {f1.data(), f2.data()};
+        std::vector<unsigned char> bout((size_t)w * 2 * h * 2 * ch);
+        if (vice_upscale_burst(ins, 2, w, h, ch, 2, bout.data(), nullptr) != 0) badBurst++;
+      }
+    }
+    std::printf("info: fuzz %d cases: sums8=%d sums16=%d finit=%d det=%d tile=%d noisy=%d "
+                "burst=%d u16range=%d\n",
+                CASES, badSums8, badSums16, badFinit, badDet, badTile, badNoisy, badBurst,
+                badU16Range);
+    CHECK(badSums8 == 0);
+    CHECK(badSums16 == 0);
+    CHECK(badFinit == 0);
+    CHECK(badDet == 0);
+    CHECK(badTile == 0);
+    CHECK(badNoisy == 0);
+    CHECK(badBurst == 0);
+    CHECK(badU16Range == 0);
   }
 
   // ABI anchor: asserted once, in one place. It used to live inside the dither
