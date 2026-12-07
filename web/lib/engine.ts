@@ -19,6 +19,13 @@ export interface UpscaleResult {
 // Refuse with guidance instead of OOMing the worker tab. 768MB cap.
 export const PEAK_CAP_BYTES = 768 * 1024 * 1024;
 
+// A WASM heap never shrinks: after a large whole-image run the worker keeps its
+// high-water mark for the life of the tab, and the next run's admission model
+// would assume it starts fresh. Past this size the worker is recycled (one
+// respawn) instead of being kept. Tiled lanes need no recycling: their retained
+// heaps are already bounded by lanes x one-tile peak <= the ceiling.
+export const WORKER_RECYCLE_BYTES = PEAK_CAP_BYTES / 4;
+
 // Float64 planes alive at peak, expressed per HR pixel and measured on the
 // committed WASM build (tools/wasm/mem-check.mjs re-measures these):
 // 2× 3.52, 3× 7.15, 4× 8.67, 8× 9.10. Rounded up so the estimate never
@@ -50,14 +57,23 @@ export function fitsEightX(w: number, h: number): boolean {
 export const BURST_MAX_SIDE = 1024;
 export const BURST_MAX_FRAMES = 8;
 
-export function estimatePeakBytes(w: number, h: number, scale: number): number {
+export function estimatePeakBytes(
+  w: number,
+  h: number,
+  scale: number,
+  // Bytes per pixel charged for the source and the result buffers. The default
+  // is the measured RGBA8 shape that mem-check validates; the 16-bit path
+  // passes its own, because 2-byte samples per channel plus an RGBA preview
+  // are not the same I/O as one RGBA8 buffer.
+  io: { src: number; dst: number } = { src: 4, dst: 4 },
+): number {
   const hr = w * scale * (h * scale);
   // Fallback is the largest measured count, so adding a scale to the table
   // can never make an unlisted one silently under-count.
   const planes = PEAK_PLANES_PER_HR_PIXEL[scale] ?? Math.max(...Object.values(PEAK_PLANES_PER_HR_PIXEL));
-  // HR float64 planes (the dominant term) plus I/O: the RGBA source and the
-  // RGBA result. Channel count deliberately absent — see the note above.
-  return hr * 8 * planes + w * h * 4 + hr * 4;
+  // HR float64 planes (the dominant term) plus I/O. Channel count is absent
+  // from the plane term on purpose — see the note above.
+  return hr * 8 * planes + w * h * io.src + hr * io.dst;
 }
 
 // Tiling: inputs larger than one tile are split into overlapping tiles (halo
@@ -331,7 +347,9 @@ export async function upscaleImage16(
     throw new Error(
       `8× needs an input ≤${EIGHT_X_MAX_SIDE}px on the long side (this one is ${Math.max(w, h)}px).`,
     );
-  const peak = estimatePeakBytes(w, h, scale);
+  // 16-bit I/O is not RGBA8: samples are 2 bytes per channel in and out, and
+  // the studio keeps an 8-bit RGBA preview of the result alongside them.
+  const peak = estimatePeakBytes(w, h, scale, { src: ch * 2 + 4, dst: ch * 2 + 4 });
   if (peak > PEAK_CAP_BYTES)
     throw new Error(
       `16-bit at ${scale}× needs ≈${Math.round(peak / 1048576)}MB for this image. Use a smaller image or ${scale > 2 ? "2×" : "8-bit"}.`,

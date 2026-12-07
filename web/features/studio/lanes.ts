@@ -52,7 +52,6 @@ export interface LaneContext {
 
 interface TileJob8 {
   tileId: number;
-  pixels: Uint8ClampedArray<ArrayBuffer>;
   pw: number;
   ph: number;
   vx0: number;
@@ -61,6 +60,9 @@ interface TileJob8 {
   vy1: number;
   px0: number;
   py0: number;
+  // No pixel copy is stored: `post` builds the padded tile from the source at
+  // send time. Materializing every tile up front held the whole image again
+  // in main-thread memory; this holds at most one copy per in-flight lane.
 }
 
 export async function runTiled8(
@@ -89,14 +91,7 @@ export async function runTiled8(
       const py1 = Math.min(h, vy1 + HALO);
       const pw = px1 - px0;
       const ph = py1 - py0;
-      // Copy the padded tile out and hand the copy to the worker: the source
-      // buffer stays intact for replace/re-run, and the transfer is zero-copy.
-      const pixels = new Uint8ClampedArray(pw * ph * 4);
-      for (let y = 0; y < ph; y++) {
-        const from = ((py0 + y) * w + px0) * 4;
-        pixels.set(input.data.subarray(from, from + pw * 4), y * pw * 4);
-      }
-      jobs.push({ tileId: tileId++, pixels, pw, ph, vx0, vy0, vx1, vy1, px0, py0 });
+      jobs.push({ tileId: tileId++, pw, ph, vx0, vy0, vx1, vy1, px0, py0 });
     }
   }
 
@@ -117,10 +112,13 @@ export async function runTiled8(
     },
     adapter: {
       post: (worker, job, runId) => {
-        // Always transfer a fresh copy: attempt 0 used to detach the job's own
-        // buffer, so a retry after worker death copied a detached (empty)
-        // array and the tile was reconstructed from uninitialized heap.
-        const pixels = new Uint8ClampedArray(job.pixels);
+        // Built here, not stored on the job: every attempt (including a retry
+        // after worker death) sends a fresh copy of the real pixels.
+        const pixels = new Uint8ClampedArray(job.pw * job.ph * 4);
+        for (let y = 0; y < job.ph; y++) {
+          const from = ((job.py0 + y) * w + job.px0) * 4;
+          pixels.set(input.data.subarray(from, from + job.pw * 4), y * job.pw * 4);
+        }
         worker.postMessage(
           {
             type: "tile",
@@ -170,7 +168,6 @@ export async function runTiled8(
 
 export interface TileJob16 {
   tileId: number;
-  samples: Uint16Array;
   pw: number;
   ph: number;
   vx0: number;
@@ -180,6 +177,7 @@ export interface TileJob16 {
   px0: number;
   py0: number;
   ranges: Float64Array;
+  // Like TileJob8: the padded copy is built at send time, never stored.
 }
 
 export async function runTiled16(
@@ -211,12 +209,7 @@ export async function runTiled16(
       const py1 = Math.min(h, vy1 + HALO);
       const pw = px1 - px0;
       const ph = py1 - py0;
-      const samples = new Uint16Array(pw * ph * ch);
-      for (let y = 0; y < ph; y++) {
-        const from = ((py0 + y) * w + px0) * ch;
-        samples.set(precise.samples.subarray(from, from + pw * ch), y * pw * ch);
-      }
-      jobs.push({ tileId: tileId++, samples, pw, ph, vx0, vy0, vx1, vy1, px0, py0, ranges });
+      jobs.push({ tileId: tileId++, pw, ph, vx0, vy0, vx1, vy1, px0, py0, ranges });
     }
   }
 
@@ -237,9 +230,13 @@ export async function runTiled16(
     },
     adapter: {
       post: (worker, job, runId) => {
-        // Fresh copy per attempt (see the 8-bit lane): the stored job must
-        // survive a worker death so the retry has real pixels to send.
-        const samples = new Uint16Array(job.samples);
+        // Fresh copy per attempt (see the 8-bit lane): the source samples stay
+        // intact and only in-flight tiles occupy memory.
+        const samples = new Uint16Array(job.pw * job.ph * ch);
+        for (let y = 0; y < job.ph; y++) {
+          const from = ((job.py0 + y) * w + job.px0) * ch;
+          samples.set(precise.samples.subarray(from, from + job.pw * ch), y * job.pw * ch);
+        }
         worker.postMessage(
           {
             type: "tile16",

@@ -10,7 +10,7 @@ import {
   type WorkerDone,
   type WorkerDone16,
 } from "./lanes";
-import { needsTiling } from "../../lib/engine";
+import { needsTiling, estimatePeakBytes, estimateBurstPeakBytes, WORKER_RECYCLE_BYTES } from "../../lib/engine";
 import {
   lookupPreciseSource,
   readPrecisePng,
@@ -166,6 +166,19 @@ export function useStudioJob() {
         done = await runTiled8(ctx, input, scale, id, noisyEps);
       } else {
         done = await runSingle(ctx, input, scale, id, frames, precise, noisyEps);
+        // A WASM heap never shrinks, so a worker that just ran a large
+        // whole-image job keeps that high-water mark for the tab's lifetime and
+        // would invalidate the next run's admission. One respawn is cheaper.
+        const peak = frames
+          ? estimateBurstPeakBytes(input.w, input.h, scale, frames.length)
+          : estimatePeakBytes(input.w, input.h, scale);
+        if (peak > WORKER_RECYCLE_BYTES) {
+          const w0 = workersRef.current[0];
+          if (w0) {
+            w0.terminate();
+            workersRef.current[0] = spawnOneWorker();
+          }
+        }
       }
 
       // Superseded while running (reset, new image, cancel): drop the result
