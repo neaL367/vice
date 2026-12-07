@@ -16,12 +16,15 @@ export function ComparisonViewport({
   rect,
   fraction,
   mode = "split",
+  zoomed = false,
 }: {
   input: StudioImage;
   result: StudioImage | null;
   rect: Rect;
   fraction: number; // 0..1 image fraction: enhanced revealed right of it
   mode?: "split" | "diff";
+  /** Zoomed past fit: nearest-neighbor keeps individual pixels inspectable. */
+  zoomed?: boolean;
 }) {
   const inRef = useRef<HTMLCanvasElement>(null);
   const outRef = useRef<HTMLCanvasElement>(null);
@@ -116,7 +119,13 @@ export function ComparisonViewport({
   return (
     <div
       className={`absolute overflow-hidden ${alpha ? "vx-checker" : ""}`}
-      style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
+      style={{
+        left: rect.x, top: rect.y, width: rect.w, height: rect.h,
+        // CSS scales the image-sized canvas to the zoomed rect. At >1x the
+        // browser's bilinear filter invents intermediate pixels: for an
+        // upscaler comparison that hides exactly what the user is inspecting.
+        imageRendering: zoomed ? "pixelated" : "auto",
+      }}
     >
       <canvas ref={inRef} data-role="input" className="absolute inset-0 h-full w-full" />
       {result && (

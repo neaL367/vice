@@ -1,11 +1,15 @@
 #!/bin/bash
 # WASM build: single-thread guarded-loop core for slab workers.
-# Requires emsdk on PATH (run D:/emsdk/emsdk_env.sh first or set EMSDK).
-# Output: web/public/wasm/core.{js,wasm} (committed so deploys work w/o emsdk).
+# Requires emsdk 6.0.12 (pinned: the WASM binary is committed, so a rebuild with a
+# different emsdk must be a deliberate version bump). Activate with D:/emsdk/emsdk_env.sh.
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/web/public/wasm"
 mkdir -p "$OUT"
+if ! em++ --version 2>&1 | head -1 | grep -q "6\.0\.12"; then
+  echo "error: emsdk $(em++ --version 2>&1 | head -1), expected 6.0.12 (pinned)" >&2
+  exit 1
+fi
 em++ -O3 -msimd128 -flto -std=c++20 \
   -I "$ROOT/core/include" \
   "$ROOT/core/src/"*.cpp \

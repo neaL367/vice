@@ -18,6 +18,13 @@ if (-not (Get-Command em++ -ErrorAction SilentlyContinue)) {
     }
 }
 
+# The WASM binary is committed, so rebuilds must be reproducible: pin emsdk.
+# Checked after the env setup above, so em++ is already on PATH.
+$EMSCRIPTEN_VERSION = (em++ --version 2>&1 | Select-Object -First 1)
+if ($EMSCRIPTEN_VERSION -notmatch "6\.0\.12") {
+  throw "emsdk $EMSCRIPTEN_VERSION, expected 6.0.12 (pinned)"
+}
+
 # Every source in core/src, so the list cannot drift from CMakeLists.txt, plus
 # the wasm entry point. (A stale object for a removed source used to survive in
 # the native build tree; a hardcoded list is the same failure mode.)

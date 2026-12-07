@@ -86,11 +86,11 @@ for (let i = 0; i < whole.length; i++) {
   if (d > worst) worst = d;
   se += d * d;
 }
-// The old log/guard used an undeclared `psnr`: it only "passed" because a
-// bit-exact run short-circuited before the reference. Any real mismatch threw
-// ReferenceError instead of failing with its numbers.
+// The native suite proves tiled-vs-whole bit-exactness for several geometries;
+// this WASM probe used to accept <=2 levels / >=50 dB while the doc comment
+// claimed "bit-exact". Tighten it so the claim is enforced here too.
 const mse = se / whole.length;
 const psnr = mse === 0 ? Infinity : 10 * Math.log10((255 * 255) / mse);
 console.log(`tiled-vs-whole max byte diff: ${worst}, PSNR: ${se === 0 ? "inf" : psnr.toFixed(2)}`);
-if (worst > 2 || psnr < 50) throw new Error("tiling agreement exceeds envelope");
+if (worst !== 0) throw new Error(`tiling is not bit-exact: ${worst} level(s) differ (PSNR ${psnr.toFixed(2)})`);
 console.log("TILING AGREEMENT PASS");

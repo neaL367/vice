@@ -77,7 +77,7 @@ export function estimatePeakBytes(
 }
 
 // Tiling: inputs larger than one tile are split into overlapping tiles (halo
-// covers kernel/descriptor neighborhoods; unit test proves bit-exact agreement
+// covers kernel/descriptor neighborhoods; native + WASM gates prove bit-exact agreement
 // against whole-image runs). Each tile runs through the ranged export with the
 // GLOBAL channel clamp range, so tile results stitch exactly; only valid
 // regions are kept. Tiled scales are 2/3/4 (8× inputs are capped small).

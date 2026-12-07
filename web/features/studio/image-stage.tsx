@@ -98,6 +98,7 @@ export function ImageStage({
         rect={rect}
         fraction={result ? fraction : 1}
         mode={mode}
+        zoomed={zoomed}
       />
       {/* Floating labels */}
       {!working && (

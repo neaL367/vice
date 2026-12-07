@@ -16,8 +16,8 @@ import {
   channelRanges8,
   channelRanges16,
   TileRun,
-  type TileReply,
 } from "../../lib/tile-runner";
+import { asSingleReply, asTileReply8, asTileReply16 } from "../../lib/worker-protocol";
 
 export interface WorkerDone {
   type: "done";
@@ -140,11 +140,7 @@ export async function runTiled8(
           { transfer: [pixels.buffer] },
         );
       },
-      parse: (msg) => {
-        const m = msg as { type?: string; id?: number } & Partial<TileReply>;
-        if (m.id !== id || m.type !== "tileDone") return null;
-        return m as TileReply;
-      },
+      parse: (msg) => asTileReply8(msg, id),
     },
     onRegisterReject: (reject) => {
       ctx.rejectRef.current = reject;
@@ -258,11 +254,7 @@ export async function runTiled16(
           { transfer: [samples.buffer] },
         );
       },
-      parse: (msg) => {
-        const m = msg as { type?: string; id?: number } & Partial<TileReply>;
-        if (m.id !== id || m.type !== "tile16Done") return null;
-        return m as TileReply;
-      },
+      parse: (msg) => asTileReply16(msg, id),
     },
     onRegisterReject: (reject) => {
       ctx.rejectRef.current = reject;
@@ -316,12 +308,12 @@ export async function runSingle(
     };
     const onMsg = (ev: MessageEvent) => {
       if (settled) return;
-      const m = ev.data;
-      if (m.id !== id) return;
+      const reply = asSingleReply(ev.data, id);
+      if (!reply) return;
       settled = true;
       cleanup();
-      if (m.type === "error") reject(new Error(m.message));
-      else resolve(m as WorkerDone | WorkerDone16);
+      if (reply.type === "error") reject(new Error(reply.message));
+      else resolve(reply as WorkerDone | WorkerDone16);
     };
     const onErr = (ev: ErrorEvent) => {
       if (settled) return;
