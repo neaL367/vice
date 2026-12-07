@@ -131,20 +131,20 @@ if (refs.length === 0) {
   log("web dir contents for diagnostics:", listing || "(empty)");
 }
 
-// Worker container + embedded bootstrap config: find the loader call in the
-// client bundle's chunk content — f("static/chunks/turbopack-worker-*.js",
-// [deps...]). The runtime reverses the dep list and appends the suffix/base
-// config, so the fragment must be composed in that same shape.
-let workerUrl = null;
-// Context for diagnostics when extraction fails on CI layouts.
+// Worker containers + embedded bootstrap config: find EVERY loader call in the
+// client bundles — f("static/chunks/turbopack-worker-*.js",[deps...]). The
+// studio has more than one worker (upscale pool + diff), and the old code kept
+// only the first match: the second worker's bootstrap URL was never precached,
+// so booting it offline failed and Next's error boundary replaced the studio.
+// The runtime reverses the dep list and appends the suffix/base config, so each
+// fragment must be composed in that same shape.
+const workerUrls = new Set();
 let workerDiag = null;
 for (const rel of refs) {
   const content = canRead(rel);
   if (content == null) continue;
-  const m = content.match(
-    /f\("static\/chunks\/(turbopack-worker-[A-Za-z0-9_-]+\.js)",\[([^\]]*)\]/,
-  );
-  if (m) {
+  const re = /f\("static\/chunks\/(turbopack-worker-[A-Za-z0-9_-]+\.js)",\[([^\]]*)\]/g;
+  for (const m of content.matchAll(re)) {
     const deps = m[2]
       .split('","')
       .map((x) => x.replaceAll('"', "").trim())
@@ -152,37 +152,31 @@ for (const rel of refs) {
       .reverse()
       .map((d) => `/_next/${d}`);
     const cfg = [deps, "", "/_next/", null, null];
-    workerUrl =
-      "/_next/static/chunks/" + m[1] + "#params=" + encodeURIComponent(JSON.stringify(cfg));
-    break;
+    workerUrls.add(
+      "/_next/static/chunks/" + m[1] + "#params=" + encodeURIComponent(JSON.stringify(cfg)),
+    );
   }
-  // No loader call in this file, but it may still be the worker container:
+  // No loader call in this file, but it may still be a worker container:
   // remember the first such ref for the failure log.
-  if (workerDiag == null && /turbopack-worker-/.test(content)) {
+  if (workerUrls.size === 0 && workerDiag == null && /turbopack-worker-/.test(content)) {
     const idx = content.indexOf("turbopack-worker-");
     workerDiag = `${rel} — first occurrence context: ${JSON.stringify(content.slice(Math.max(0, idx - 40), idx + 100))}`;
   }
 }
-if (workerUrl) log("worker bootstrap entry reconstructed");
+if (workerUrls.size) log("worker bootstrap entries reconstructed:", workerUrls.size);
 else {
-  log("worker bootstrap entry not derived (offline worker spawn stays best-effort)");
+  log("worker bootstrap entries not derived (offline worker spawn stays best-effort)");
   log("discovered refs:", refs.join(" | ") || "(none)");
   if (workerDiag) log("worker-related content found:", workerDiag);
 }
 
-// When the fragmented worker entry exists, keep the fragment-less container
-// OUT of the plain list: serving it offline strips the hash and breaks boot
-// with a missing bootstrap config. Without the entry there is nothing to
-// subtract — the plain entry at least caches the file for later visits.
-const plain = refs.map((rel) => `/_next/${rel}`);
-if (workerUrl) {
-  const plainContainer = workerUrl.split("#")[0];
-  const cleaned = plain.filter((u) => u !== plainContainer);
-  if (cleaned.length < plain.length) log("plain worker container dropped in favor of fragmented entry");
-  cleaned.push(workerUrl);
-  plain.length = 0;
-  plain.push(...cleaned);
-}
+// Drop fragment-less containers in favor of their fragmented entries: serving
+// a container offline without its hash breaks boot with "missing bootstrap
+// config". Keep any container that has NO fragmented entry (best effort).
+const plain = refs
+  .map((rel) => `/_next/${rel}`)
+  .filter((u) => ![...workerUrls].some((w) => w.split("#")[0] === u));
+plain.push(...workerUrls);
 
 const entries = [...MANUAL, ...plain];
 if (entries.length <= MANUAL.length) {

@@ -9,7 +9,25 @@ import {
   upscaleTile,
   upscaleTile16,
 } from "../lib/engine";
+import { computeDiffRgba } from "../lib/diff";
 import type { Scale } from "../features/studio/model";
+
+export type DiffRequest = {
+  type: "diff";
+  id: number;
+  input: Uint8ClampedArray;
+  iw: number;
+  ih: number;
+  result: Uint8ClampedArray;
+  rw: number;
+  rh: number;
+};
+
+export type DiffReply = {
+  id: number;
+  data?: Uint8ClampedArray;
+  error?: string;
+};
 
 export type RunMsg = {
   type: "run";
@@ -87,9 +105,19 @@ export type TileMsg = {
 };
 
 self.onmessage = async (
-  ev: MessageEvent<RunMsg | Run16Msg | RunNoisyMsg | BurstMsg | TileMsg | Tile16Msg>,
+  ev: MessageEvent<RunMsg | Run16Msg | RunNoisyMsg | BurstMsg | TileMsg | Tile16Msg | DiffRequest>,
 ) => {
   const msg = ev.data;
+  if (msg.type === "diff") {
+    try {
+      const d = msg as DiffRequest;
+      const data = computeDiffRgba(d.input, d.iw, d.ih, d.result, d.rw, d.rh);
+      self.postMessage({ id: d.id, data } satisfies DiffReply, { transfer: [data.buffer] });
+    } catch (e) {
+      self.postMessage({ id: (msg as DiffRequest).id, error: String(e) } satisfies DiffReply);
+    }
+    return;
+  }
   if (msg.type === "runNoisy") {
     try {
       const r = await upscaleImageNoisy(msg.pixels, msg.w, msg.h, msg.scale, msg.eps);

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { StudioImage } from "./model";
 import { hasAlpha } from "./model";
 import { calculateClip, type Rect } from "./geometry";
+import { requestDiffRgba } from "../../lib/diff-client";
 
 // ComparisonViewport: ONE canonical rect shared by both layers. The rect div
 // is the only positioned/transformed element; OriginalLayer and EnhancedLayer
@@ -81,62 +82,33 @@ export function ComparisonViewport({
     };
   }, [result]);
 
-  // Compute amplified difference heatmap when in diff view mode
+  // Compute amplified difference heatmap when in diff view mode. The pixel
+  // math runs in a worker: the old synchronous loop was ~67M iterations at
+  // 2048²/4× and built two full-size offscreen canvases, freezing the UI.
   useEffect(() => {
     if (!result || mode !== "diff" || !diffRef.current) return;
+    let canceled = false;
     const c = diffRef.current;
-    c.width = result.w;
-    c.height = result.h;
-    const ctx = c.getContext("2d");
-    if (!ctx) return;
-
-    // Resample original input to result size via nearest-neighbor offscreen stage
-    const offscreen = document.createElement("canvas");
-    offscreen.width = result.w;
-    offscreen.height = result.h;
-    const offCtx = offscreen.getContext("2d");
-    if (!offCtx) return;
-    offCtx.imageSmoothingEnabled = false;
-
-    const inStage = document.createElement("canvas");
-    inStage.width = input.w;
-    inStage.height = input.h;
-    const inCtx = inStage.getContext("2d");
-    if (!inCtx) return;
-    inCtx.putImageData(new ImageData(input.data, input.w, input.h), 0, 0);
-    offCtx.drawImage(inStage, 0, 0, result.w, result.h);
-
-    const inImgData = offCtx.getImageData(0, 0, result.w, result.h);
-    const inData = inImgData.data;
-    const resData = result.data;
-    const diffImg = ctx.createImageData(result.w, result.h);
-    const dOut = diffImg.data;
-
-    for (let i = 0; i < resData.length; i += 4) {
-      const dR = Math.abs(inData[i] - resData[i]);
-      const dG = Math.abs(inData[i + 1] - resData[i + 1]);
-      const dB = Math.abs(inData[i + 2] - resData[i + 2]);
-      const mag = (dR + dG + dB) / 3;
-      // 8x amplification capped to [0, 255]
-      const amp = Math.min(255, mag * 8);
-
-      // Turbo/heat color map (0 -> Dark Blue, 128 -> Orange/Yellow, 255 -> Red)
-      if (amp < 64) {
-        dOut[i] = 0;
-        dOut[i + 1] = Math.round(amp * 4);
-        dOut[i + 2] = 128 + Math.round(amp * 2);
-      } else if (amp < 128) {
-        dOut[i] = Math.round((amp - 64) * 4);
-        dOut[i + 1] = 255;
-        dOut[i + 2] = 255 - Math.round((amp - 64) * 4);
-      } else {
-        dOut[i] = 255;
-        dOut[i + 1] = Math.max(0, 255 - Math.round((amp - 128) * 2));
-        dOut[i + 2] = 0;
-      }
-      dOut[i + 3] = 255;
-    }
-    ctx.putImageData(diffImg, 0, 0);
+    void requestDiffRgba(input.data, input.w, input.h, result.data, result.w, result.h)
+      .then((data) => {
+        if (canceled) return;
+        // Resize only when needed: assigning width clears the canvas.
+        if (c.width !== result.w || c.height !== result.h) {
+          c.width = result.w;
+          c.height = result.h;
+        }
+        const ctx = c.getContext("2d");
+        if (!ctx) return;
+        const diffImg = ctx.createImageData(result.w, result.h);
+        diffImg.data.set(data);
+        ctx.putImageData(diffImg, 0, 0);
+      })
+      .catch(() => {
+        // The heatmap is an inspection aid; split view still works.
+      });
+    return () => {
+      canceled = true;
+    };
   }, [input, result, mode]);
 
   // Keep all canvases mounted continuously so their pixel buffers are never destroyed

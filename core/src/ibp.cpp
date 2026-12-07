@@ -37,7 +37,7 @@ IbpResult reconstruct_ibp(const std::vector<double>& lr, int lw, int lh, int s, 
   }
   // Default objective includes R_edge-only regularization (matches the TS
   // reference default): penalize overshoot during reconstruction, keep range.
-  RegMaps maps = regularization_maps(lr, lw, lh, s);
+  RegMaps maps = regularization_maps(lr, lw, lh, s, REG_ETA1_DEFAULT != 0.0);
   // JPEG evidence is a property of the observation: analyze once. A null
   // deblock (or absent evidence) keeps every pass on the legacy path.
   ArtifactStats art;
@@ -132,7 +132,7 @@ IbpResult reconstruct_ibp_auto(const std::vector<double>& lr, int lw, int lh, in
       (x0 && x0->size() == hr_size) ? *x0 : upsample(lr, lw, lh, s, Kernel::Lanczos3);
   IbpResult r;
   r.residuals.push_back(forward_residual(x, hw, hh, lr, lw, lh, s));
-  RegMaps maps = regularization_maps(lr, lw, lh, s);
+  RegMaps maps = regularization_maps(lr, lw, lh, s, REG_ETA1_DEFAULT != 0.0);
   UpsamplePlan bilinear_plan = make_upsample_plan(lw, lh, s, Kernel::Bilinear);
   RegScratch reg_scratch;
   std::vector<double> rlr(lr.size());

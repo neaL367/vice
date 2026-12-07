@@ -14,6 +14,7 @@ import {
   EIGHT_X_MAX_SIDE,
   PADDED_TILE,
   PEAK_CAP_BYTES,
+  estimateBurstPeakBytes as ESTB,
   estimatePeakBytes as EST,
   maxTilingLanes,
   tiledPeakBytes,
@@ -114,6 +115,109 @@ for (const scale of [2, 3, 4]) {
 if (tiledPeakBytes(PADDED_TILE, PADDED_TILE, 4) > PEAK_CAP_BYTES) {
   console.error("MEMORY FAIL: the 4x tiled bound exceeds the ceiling even at one lane");
   failed++;
+}
+
+// --- the other entries the studio admits through the same model ------------
+// u16, noisy, ranged-noisy and burst were all admitted with an estimate that
+// was only ever validated on the 8-bit upscale entries. Each is measured here
+// against the estimate its caller actually uses, with a fresh core and the heap
+// sampled before any allocation.
+async function measureCore(label, est, fn) {
+  const core = await createCore();
+  const before = core.HEAPU8.length;
+  const rc = fn(core);
+  const grown = core.HEAPU8.length - before;
+  if (rc !== 0) {
+    console.error(`  ${label}: engine rc=${rc}`);
+    failed++;
+    return;
+  }
+  const ok = est >= grown;
+  console.log(
+    `  ${label}: measured ${(grown / 1048576).toFixed(0)}MB, estimate ${(est / 1048576).toFixed(0)}MB ` +
+      `${est <= PEAK_CAP_BYTES ? "admitted" : "refused"} ${ok ? "ok" : "UNDER-COUNTS"}`,
+  );
+  if (!ok) failed++;
+}
+
+// 16-bit entry, with the I/O shape its studio admission charges.
+for (const scale of [2, 8]) {
+  const w = scale === 8 ? 320 : 512, h = w, ch = 4;
+  await measureCore(
+    `u16 ${scale}x ${w}x${h} ch4`,
+    EST(w, h, scale, { src: ch * 2 + 4, dst: ch * 2 + 4 }),
+    (core) => {
+      const samples = new Uint16Array(w * h * ch).map((_, i) => (i * 37) & 65535);
+      const pin = core._malloc(samples.length * 2);
+      core.HEAPU16.set(samples, pin >> 1);
+      const pout = core._malloc(w * scale * h * scale * ch * 2);
+      const rc = core._vice_upscale_u16(pin, w, h, ch, scale, pout);
+      core._free(pin);
+      core._free(pout);
+      return rc;
+    },
+  );
+}
+
+// Noise-tolerant whole-image entry (8 passes, same scratch shape).
+{
+  const w = 512, h = 512, ch = 4, scale = 2;
+  await measureCore(`noisy 2x ${w}x${h} ch4`, EST(w, h, scale), (core) => {
+    const px = new Uint8Array(w * h * ch).map((_, i) => (i * 37) & 255);
+    const pin = core._malloc(px.length);
+    core.HEAPU8.set(px, pin);
+    const pout = core._malloc(w * scale * h * scale * ch);
+    const rc = core._vice_upscale_noisy(pin, w, h, ch, scale, pout, 4.0);
+    core._free(pin);
+    core._free(pout);
+    return rc;
+  });
+}
+
+// Tiled noise-tolerant entry at the per-tile geometry (one lane's budget).
+{
+  const ch = 4, scale = 4;
+  const w = PADDED_TILE, h = PADDED_TILE;
+  await measureCore(`ranged noisy 4x tile ch4`, EST(w, h, scale), (core) => {
+    const px = new Uint8Array(w * h * ch).map((_, i) => (i * 37) & 255);
+    const pin = core._malloc(px.length);
+    core.HEAPU8.set(px, pin);
+    const pout = core._malloc(w * scale * h * scale * ch);
+    const pr = core._malloc(64);
+    const dv = new DataView(core.HEAPU8.buffer, pr, 64);
+    for (let c = 0; c < ch; c++) {
+      dv.setFloat64(c * 2 * 8, 0, true);
+      dv.setFloat64((c * 2 + 1) * 8, 255, true);
+    }
+    const rc = core._vice_upscale_ranged_noisy(pin, w, h, ch, scale, pout, 4.0, pr, 0, 0, 0);
+    core._free(pin);
+    core._free(pout);
+    core._free(pr);
+    return rc;
+  });
+}
+
+// Burst entry (3 frames at 2x; registration + fusion scratch).
+{
+  const w = 256, h = 256, ch = 4, scale = 2, framesN = 3;
+  await measureCore(`burst 2x ${w}x${h} ${framesN} frames`, ESTB(w, h, scale, framesN), (core) => {
+    const ptrs = [];
+    for (let k = 0; k < framesN; k++) {
+      const f = new Uint8Array(w * h * ch).map((_, i) => (i * (37 + k)) & 255);
+      const p = core._malloc(f.length);
+      core.HEAPU8.set(f, p);
+      ptrs.push(p);
+    }
+    const table = core._malloc(ptrs.length * 4);
+    const tv = new DataView(core.HEAPU8.buffer, table, ptrs.length * 4);
+    ptrs.forEach((p, i) => tv.setUint32(i * 4, p, true));
+    const pout = core._malloc(w * scale * h * scale * ch);
+    const rc = core._vice_upscale_burst(table, framesN, w, h, ch, scale, pout, 0);
+    for (const p of ptrs) core._free(p);
+    core._free(table);
+    core._free(pout);
+    return rc;
+  });
 }
 
 if (failed > 0) {

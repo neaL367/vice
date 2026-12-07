@@ -1,5 +1,6 @@
 #include "regularization.h"
 #include <cmath>
+#include <stdexcept>
 
 namespace vice {
 
@@ -25,13 +26,13 @@ namespace {
 inline int clamp_coord(int i, int n) { return i < 0 ? 0 : i >= n ? n - 1 : i; }
 }
 
-RegMaps regularization_maps(const std::vector<double>& lr, int lw, int lh, int s) {
+RegMaps regularization_maps(const std::vector<double>& lr, int lw, int lh, int s, bool need_freq) {
   DescFields f = compute_descriptors(lr, lw, lh);
   RegMaps m;
   m.hw = lw * s;
   m.hh = lh * s;
   const size_t total_px = (size_t)m.hw * m.hh;
-  m.wFreq.resize(total_px);
+  if (need_freq) m.wFreq.resize(total_px);
   m.vEdge.resize(total_px);
   m.loHR.resize(total_px);
   m.hiHR.resize(total_px);
@@ -66,7 +67,8 @@ RegMaps regularization_maps(const std::vector<double>& lr, int lw, int lh, int s
       const size_t i11 = row1 + cx1;
 
       const size_t out_i = out_row + x;
-      m.wFreq[out_i] = f.alias[i00] * w00 + f.alias[i10] * w10 + f.alias[i01] * w01 + f.alias[i11] * w11;
+      if (need_freq)
+        m.wFreq[out_i] = f.alias[i00] * w00 + f.alias[i10] * w10 + f.alias[i01] * w01 + f.alias[i11] * w11;
       m.vEdge[out_i] = f.edge[i00] * w00 + f.edge[i10] * w10 + f.edge[i01] * w01 + f.edge[i11] * w11;
       m.loHR[out_i]  = f.lo[i00] * w00 + f.lo[i10] * w10 + f.lo[i01] * w01 + f.lo[i11] * w11;
       m.hiHR[out_i]  = f.hi[i00] * w00 + f.hi[i10] * w10 + f.hi[i01] * w01 + f.hi[i11] * w11;
@@ -80,6 +82,8 @@ void regularization_step(const std::vector<double>& x, int w, int h, const RegMa
   if (out.size() != x.size()) out.assign(x.size(), 0.0);
 
   if (eta1 != 0.0) {
+    if (m.wFreq.size() != x.size())
+      throw std::invalid_argument("R_freq requested but its weight map was not built");
     laplacian_into(x, w, h, scratch.lap);
     scratch.weighted.resize(x.size());
     for (size_t i = 0; i < scratch.weighted.size(); i++)

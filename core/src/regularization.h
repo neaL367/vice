@@ -57,7 +57,12 @@ std::vector<double> laplacian(const std::vector<double>& d, int w, int h);
 void laplacian_into(const std::vector<double>& d, int w, int h, std::vector<double>& out);
 
 // Static penalty maps from the LR observation (geometry is fixed).
-RegMaps regularization_maps(const std::vector<double>& lr, int lw, int lh, int s);
+// need_freq = false skips the R_freq weight map (wFreq stays empty): the
+// product path runs eta1 = 0 and never reads it, so building a full HR plane
+// for it was pure memory (one plane, ~38MB at a 4x tile) and construction time.
+// regularization_step rejects eta1 != 0 when the map was skipped.
+RegMaps regularization_maps(const std::vector<double>& lr, int lw, int lh, int s,
+                            bool need_freq = true);
 
 // Scratch space for the eta1 (R_freq) path so the IBP inner loop can stay
 // allocation-free: buffers are grown once per reconstruct call and reused

@@ -30,7 +30,7 @@ double reconstruct_noisy(const std::vector<double>& lr, int lw, int lh, int scal
   }
 
   x = (x0 && x0->size() == n) ? *x0 : upsample(lr, lw, lh, scale, Kernel::Lanczos3);
-  RegMaps maps = regularization_maps(lr, lw, lh, scale);
+  RegMaps maps = regularization_maps(lr, lw, lh, scale, /*need_freq=*/false);
   UpsamplePlan bilinear = make_upsample_plan(lw, lh, scale, Kernel::Bilinear);
   RegScratch scratch;
 

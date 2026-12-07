@@ -86,6 +86,28 @@ test("studio shows input and produces output", async ({ page }) => {
   // Layers must be visibly sized (regression: 1px canvases from unmeasured box).
   expect(aligned.w0).toBeGreaterThan(100);
   expect(aligned.h0).toBeGreaterThan(100);
+
+  // Diff mode: the heatmap is computed in a worker now, so this also covers
+  // that worker's spawn path and the transfer round trip.
+  await page.getByRole("button", { name: "Toggle difference heatmap" }).click();
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          const c = document.querySelector('[data-role="difference"]') as HTMLCanvasElement | null;
+          if (!c || c.width === 0) return 0;
+          const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+          let mn = 255;
+          let mx = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            if (d[i] < mn) mn = d[i];
+            if (d[i] > mx) mx = d[i];
+          }
+          return mx - mn;
+        }),
+      { timeout: 15000 },
+    )
+    .toBeGreaterThan(5);
   expect(errors).toEqual([]);
 });
 
