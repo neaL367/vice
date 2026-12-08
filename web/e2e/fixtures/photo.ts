@@ -14,7 +14,11 @@ function photoValue(x: number, y: number): number {
 }
 
 function ensure(name: string, w: number, h: number): string {
-  const file = path.join(os.tmpdir(), name);
+  // Version the cache directory: a fixture generator change must not keep
+  // serving a bitmap another checkout/run wrote under the same name.
+  const dir = path.join(os.tmpdir(), "vice-e2e-fixtures-v2");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, name);
   if (!fs.existsSync(file)) fs.writeFileSync(file, makeBmp({ width: w, height: h, value: photoValue }));
   return file;
 }

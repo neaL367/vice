@@ -35,11 +35,16 @@ const WASM = path.join(ROOT, "web/public/wasm/core.js");
 const CORPUS = path.join(HERE, "data/photos");
 const BASELINES = path.join(HERE, "photo-baselines.json");
 const TOLERANCE_DB = 0.05;
+const EDGE_TOLERANCE_DB = 0.05;
 const MAX_RINGING_GROWTH = 0.15;
 // Structural regression bar: 0.002 is far below anything visible, but sits
 // above run-to-run noise (the engine is deterministic, so this only catches
 // real changes).
 const MAX_SSIM_DROP = 0.002;
+// The loop projects against the observation every pass; a correct run measures
+// ~1e-14. A ceiling well above that (and far below any visible defect) makes
+// the README's "the forward residual fails here too" claim true.
+const MAX_RESIDUAL = 1e-9;
 
 const argv = process.argv.slice(2);
 const UPDATE = argv.includes("--update");
@@ -295,7 +300,13 @@ for (const file of files) {
     if (BASELINES_MODE) {
       kernels = {};
       for (const [name, radius, wf] of KERNELS) {
-        const kp = runKernel(radius, wf, bytes, lr.w, lr.h, s, ch);
+        // `lr` is a bare Float64Array (boxDown), not a {data,w,h} record: pass
+        // the geometry already in scope. Reading lr.w/lr.h made every kernel
+        // score Infinity (zero-length arrays), which the report printed as a
+        // perfect baseline.
+        const kp = runKernel(radius, wf, bytes, lw, lh, s, ch);
+        if (kp.length !== lw * s * lh * s * ch)
+          throw new Error(`kernel ${name} produced ${kp.length} samples, expected ${lw * s * lh * s * ch}`);
         kernels[name] = psnr(toY(kp, ch), truth);
       }
     }
@@ -399,12 +410,19 @@ for (const [key, got] of Object.entries(results)) {
   const dP = got.psnr - want.psnr;
   const dR = got.ringing - want.ringing;
   const dS = want.ssim === undefined ? 0 : got.ssim - want.ssim;
+  // Edge PSNR is a claim of its own (README: sharper without losing edges), and
+  // it is stored in every baseline; compare it rather than only printing it.
+  const dE = Number.isFinite(want.edgePsnr) && Number.isFinite(got.edgePsnr)
+    ? got.edgePsnr - want.edgePsnr
+    : 0;
   const fail =
-    dP < -TOLERANCE_DB || dR > MAX_RINGING_GROWTH || got.sumError !== 0 || dS < -MAX_SSIM_DROP;
+    dP < -TOLERANCE_DB || dE < -EDGE_TOLERANCE_DB || dR > MAX_RINGING_GROWTH ||
+    got.sumError !== 0 || got.residual > MAX_RESIDUAL || dS < -MAX_SSIM_DROP;
   if (fail) {
     failures++;
-    console.log("FAIL " + key + "  dPSNR " + dP.toFixed(3) + "  dSSIM " + dS.toFixed(4) +
-      "  dRing " + dR.toFixed(3) + "  sumErr " + got.sumError);
+    console.log("FAIL " + key + "  dPSNR " + dP.toFixed(3) + "  dEdge " + dE.toFixed(3) +
+      "  dSSIM " + dS.toFixed(4) + "  dRing " + dR.toFixed(3) +
+      "  sumErr " + got.sumError + "  residual " + got.residual.toExponential(1));
   }
 }
 for (const key of Object.keys(base.cases)) {

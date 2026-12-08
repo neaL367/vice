@@ -60,7 +60,9 @@ async function startServer() {
   // out loud), never by accident: previously we always spawned one, it died
   // with EADDRINUSE (stdio ignored), and Playwright silently tested the old
   // build on the port.
-  if (await waitForServer(1500)) {
+  // Give a server that is already starting time to answer. The old 1.5s probe
+  // could miss one, spawn a second, and then report the first as "stale".
+  if (await waitForServer(5000)) {
     console.warn(`e2e: reusing the server already running on ${URL} (kill it if results look stale)`);
     return null;
   }
@@ -76,6 +78,9 @@ async function startServer() {
     console.error(`e2e: server never answered on ${URL}`);
     process.exit(1);
   }
+  // The answer may have come from a server that was already starting; give our
+  // child a moment to report EADDRINUSE before trusting the URL.
+  await new Promise((r) => setTimeout(r, 250));
   if (exited) {
     console.error(
       `e2e: the server we spawned exited (${JSON.stringify(exited)}) while another one answered on ${URL} — kill the stale server and retry`,

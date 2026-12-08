@@ -28,7 +28,7 @@ export const WORKER_RECYCLE_BYTES = PEAK_CAP_BYTES / 4;
 
 // Float64 planes alive at peak, expressed per HR pixel and measured on the
 // committed WASM build (tools/wasm/mem-check.mjs re-measures these):
-// 2× 3.52, 3× 7.15, 4× 8.67, 8× 9.10. Rounded up so the estimate never
+// 2× ~2.5, 3× ~5.7, 4× 8.7, 8× 9.1. Rounded up so the estimate never
 // under-counts the real heap — under-counting is what lets an OOM through,
 // while over-counting only refuses a job slightly early.
 //
@@ -48,8 +48,22 @@ const PEAK_PLANES_PER_HR_PIXEL: Record<number, number> = {
 // 768MB ceiling with margin; the next few pixels do not.
 export const EIGHT_X_MAX_SIDE = 384;
 
-export function fitsEightX(w: number, h: number): boolean {
-  return Math.max(w, h) <= EIGHT_X_MAX_SIDE;
+export function fitsEightX(w: number, h: number, io: IoShape = RGBA8_IO): boolean {
+  // Both the advertised geometry cap and the depth-aware admission model: a
+  // 384px 16-bit RGB image is inside the side cap but over the byte ceiling.
+  return Math.max(w, h) <= EIGHT_X_MAX_SIDE && estimatePeakBytes(w, h, 8, io) <= PEAK_CAP_BYTES;
+}
+
+/** Largest square side that fits the 8× ceiling for this I/O shape (for UI copy). */
+export function eightXMaxSide(io: IoShape = RGBA8_IO): number {
+  let lo = 1;
+  let hi = EIGHT_X_MAX_SIDE;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (estimatePeakBytes(mid, mid, 8, io) <= PEAK_CAP_BYTES) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
 }
 
 // Burst inputs are fused jointly; five 1024px frames peak ≈170MB —
@@ -65,7 +79,7 @@ export function estimatePeakBytes(
   // is the measured RGBA8 shape that mem-check validates; the 16-bit path
   // passes its own, because 2-byte samples per channel plus an RGBA preview
   // are not the same I/O as one RGBA8 buffer.
-  io: { src: number; dst: number } = { src: 4, dst: 4 },
+  io: IoShape = RGBA8_IO,
 ): number {
   const hr = w * scale * (h * scale);
   // Fallback is the largest measured count, so adding a scale to the table
@@ -74,6 +88,18 @@ export function estimatePeakBytes(
   // HR float64 planes (the dominant term) plus I/O. Channel count is absent
   // from the plane term on purpose — see the note above.
   return hr * 8 * planes + w * h * io.src + hr * io.dst;
+}
+
+/** Source/result bytes per pixel, which differ between RGBA8 and 16-bit lanes. */
+export interface IoShape {
+  src: number;
+  dst: number;
+}
+const RGBA8_IO: IoShape = { src: 4, dst: 4 };
+
+/** The I/O shape the 16-bit lane actually moves (samples + RGBA preview). */
+export function ioForChannels(ch: number): IoShape {
+  return { src: ch * 2 + 4, dst: ch * 2 + 4 };
 }
 
 // Tiling: inputs larger than one tile are split into overlapping tiles (halo
@@ -90,8 +116,8 @@ export const PADDED_TILE = TILE + 2 * HALO;
 // Peak memory of ONE tiled worker, measured (tools/wasm/mem-check.mjs):
 // 544² RGBA at 2/3/4× grows 28 / 165 / 332 MB. The whole-image estimate is used
 // as the model here because a padded tile is, to the engine, just an image.
-function oneTilePeakBytes(scale: number): number {
-  return estimatePeakBytes(PADDED_TILE, PADDED_TILE, scale);
+function oneTilePeakBytes(scale: number, io: IoShape = RGBA8_IO): number {
+  return estimatePeakBytes(PADDED_TILE, PADDED_TILE, scale, io);
 }
 
 /**
@@ -100,9 +126,14 @@ function oneTilePeakBytes(scale: number): number {
  * This is the number that matters and the one that was missing: tiles run in
  * parallel, so a tiled run peaks at lanes × oneTilePeak, not at oneTilePeak.
  * Unbounded, 4× on an 8-core machine asks for 2.66 GB from a 768 MB ceiling.
+ * The io shape matters too: a 16-bit tile moves more bytes than RGBA8.
  */
-export function maxTilingLanes(scale: number, cap: number = PEAK_CAP_BYTES): number {
-  return Math.max(1, Math.min(8, Math.floor(cap / oneTilePeakBytes(scale))));
+export function maxTilingLanes(
+  scale: number,
+  cap: number = PEAK_CAP_BYTES,
+  io: IoShape = RGBA8_IO,
+): number {
+  return Math.max(1, Math.min(8, Math.floor(cap / oneTilePeakBytes(scale, io))));
 }
 
 /** Tiles this geometry needs, given the studio's halo-overlapped grid. */
@@ -117,14 +148,24 @@ export function tileCount(w: number, h: number): number {
  * has four tiles, so it can never run eight workers, and charging it for eight
  * would make tiling look far more expensive than it is.
  */
-export function tiledPeakBytes(w: number, h: number, scale: number): number {
-  return Math.min(tileCount(w, h), maxTilingLanes(scale)) * oneTilePeakBytes(scale);
+export function tiledPeakBytes(
+  w: number,
+  h: number,
+  scale: number,
+  io: IoShape = RGBA8_IO,
+): number {
+  return Math.min(tileCount(w, h), maxTilingLanes(scale, PEAK_CAP_BYTES, io)) * oneTilePeakBytes(scale, io);
 }
 
-export function needsTiling(w: number, h: number, scale: number): boolean {
+export function needsTiling(
+  w: number,
+  h: number,
+  scale: number,
+  io: IoShape = RGBA8_IO,
+): boolean {
   if (scale === 8) return false;
-  const whole = estimatePeakBytes(w, h, scale);
-  const tiled = tiledPeakBytes(w, h, scale);
+  const whole = estimatePeakBytes(w, h, scale, io);
+  const tiled = tiledPeakBytes(w, h, scale, io);
   // Tiling exists to make inputs tractable, not to split everything: tile when
   // the whole-image run will not fit the ceiling, or when splitting genuinely
   // costs less. Otherwise the whole-image lane is strictly better — same result,
@@ -132,14 +173,16 @@ export function needsTiling(w: number, h: number, scale: number): boolean {
   return whole > PEAK_CAP_BYTES || tiled < whole;
 }
 
-// Burst core layers ~6 float64 HR planes (x, shifted, up, back, corr, nd)
-// plus n LR frame copies. hr = w·s·h·s, so hr·8·6 dominates; JS copies the
-// frames (n·w·h·4) plus the RGBA result (hr·4).
-// Five 1024px frames at 2× peak ≈260MB (inside the generic ceiling);
-// the same input at 4× ≈850MB (refused with guidance — exceeds 768MB).
+// Burst core layers ~6 float64 HR planes (x, shifted, up, back, corr, nd) plus
+// the returned `out.x` copy and the registration/gate scratch (up0, gate_shift),
+// so the measured high-water is ~9 planes. The model charges 10 to keep the
+// round-up policy (over-counting refuses slightly early; under-counting OOMs).
+// Per frame it charges the JS copy, the WASM pin, and the core's own double
+// frame copy (4 + 4 + 8 bytes/px). The result costs one HR buffer in WASM plus
+// the JS copy (8 bytes/HR px).
 export function estimateBurstPeakBytes(w: number, h: number, scale: number, frames: number): number {
   const hr = w * scale * (h * scale);
-  return hr * 8 * 6 + frames * w * h * 8 + hr * 4;
+  return hr * 8 * 10 + frames * w * h * 16 + hr * 8;
 }
 
 // One core instance per worker (single-threaded WASM; ABI checked at load).
@@ -173,9 +216,10 @@ async function loadCore(): Promise<ViceCore> {
   const abi: number = c._vice_abi_version();
   if (abi !== 10) {
     // A tab left open across a deploy can end up with an old bundle (cached
-    // chunk) talking to a newer wasm. Reloading rebuilds the page from one
-    // deploy, so try that once; if we have already reloaded and still mismatch,
-    // say so plainly instead of looping.
+    // chunk) talking to a newer wasm. The reload guard belongs on the main
+    // thread; this module runs in a Worker, where `window`, sessionStorage and
+    // location.reload do not exist. Ask the owner to reload, then fail anyway
+    // (the navigation replaces this worker).
     if (typeof window !== "undefined") {
       const KEY = "vice:abi-reload";
       if (!sessionStorage.getItem(KEY)) {
@@ -186,10 +230,19 @@ async function loadCore(): Promise<ViceCore> {
         return new Promise<ViceCore>(() => {});
       }
       sessionStorage.removeItem(KEY);
+    } else if (typeof self !== "undefined" && typeof self.postMessage === "function") {
+      self.postMessage({ type: "abiMismatch", abi });
     }
     throw new Error(
       `Vice was updated in the background (wasm ABI ${abi}, this tab expects 10). Reload the page — a hard reload clears a stale service worker.`,
     );
+  }
+  // The main-thread worker factory owns the reload marker; tell it a load
+  // succeeded so a later deploy mismatch gets its own reload. (This module
+  // runs in a Worker, so window/sessionStorage are not available here.)
+  if (typeof window === "undefined" && typeof self !== "undefined" &&
+      typeof self.postMessage === "function") {
+    self.postMessage({ type: "abiOk" });
   }
   return c;
 }
@@ -211,6 +264,9 @@ export async function upscaleTile(
 ): Promise<{ data: Uint8ClampedArray<ArrayBuffer>; validW: number; validH: number; residual: number }> {
   const c = await load();
   if (pixels.length !== pw * ph * 4) throw new Error("tile sample count mismatch");
+  if (ranges.length < 8) throw new Error("tile range table must hold 8 doubles");
+  if (vx1 <= vx0 || vy1 <= vy0 || vx0 < px0 || vy0 < py0 || vx1 > px0 + pw || vy1 > py0 + ph)
+    throw new Error("tile geometry is inconsistent");
   const pin = c._malloc(pixels.length);
   const outW = pw * scale;
   const outH = ph * scale;
@@ -222,11 +278,12 @@ export async function upscaleTile(
     if (prange) c._free(prange);
     throw new Error("WASM out of memory while allocating tile buffers");
   }
-  c.HEAPU8.set(pixels, pin);
-  const view = new DataView(c.HEAPU8.buffer, prange, 64);
-  for (let i = 0; i < 8; i++) view.setFloat64(i * 8, ranges[i], true);
 
   try {
+    c.HEAPU8.set(pixels, pin);
+    const view = new DataView(c.HEAPU8.buffer, prange, 64);
+    for (let i = 0; i < 8; i++) view.setFloat64(i * 8, ranges[i], true);
+
     const rc: number =
       eps === undefined
         ? c._vice_upscale_ranged(pin, pw, ph, 4, scale, pout, prange)
@@ -296,8 +353,8 @@ export async function upscaleImage(
     if (pout) c._free(pout);
     throw new Error("WASM out of memory while allocating upscale buffers");
   }
-  c.HEAPU8.set(input, pin);
   try {
+    c.HEAPU8.set(input, pin);
     // Scale 8 runs the hierarchical progressive export (staged 2→4→8 in-core);
     // 2/3/4 use the direct entry (4 is staged 2→4 since the Stage-4 adoption).
     const rc: number =
@@ -349,7 +406,7 @@ export async function upscaleImage16(
     );
   // 16-bit I/O is not RGBA8: samples are 2 bytes per channel in and out, and
   // the studio keeps an 8-bit RGBA preview of the result alongside them.
-  const peak = estimatePeakBytes(w, h, scale, { src: ch * 2 + 4, dst: ch * 2 + 4 });
+  const peak = estimatePeakBytes(w, h, scale, ioForChannels(ch));
   if (peak > PEAK_CAP_BYTES)
     throw new Error(
       `16-bit at ${scale}× needs ≈${Math.round(peak / 1048576)}MB for this image. Use a smaller image or ${scale > 2 ? "2×" : "8-bit"}.`,
@@ -397,6 +454,10 @@ export function tile16WithCore(
   py0: number,
   ch: 1 | 3 | 4,
 ): { data: Uint16Array; validW: number; validH: number; residual: number } {
+  if (samples.length !== pw * ph * ch) throw new Error("16-bit tile sample count mismatch");
+  if (ranges.length < 8) throw new Error("tile range table must hold 8 doubles");
+  if (vx1 <= vx0 || vy1 <= vy0 || vx0 < px0 || vy0 < py0 || vx1 > px0 + pw || vy1 > py0 + ph)
+    throw new Error("tile geometry is inconsistent");
   const outW = pw * scale;
   const outH = ph * scale;
   const pin = c._malloc(samples.length * 2);

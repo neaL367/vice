@@ -6,8 +6,11 @@
 // range guarantee is deliberately waived on this path, so the gate also asserts
 // that the default path still honours it.
 //
+// Threshold-only by design: no per-image baselines. The gate's claims are
+// absolute (cost/gain bounds and an exact-sum check), so there is no baseline
+// file to update or drift.
+//
 //   node tools/eval/check-noise.mjs            # gate
-//   node tools/eval/check-noise.mjs --update   # rewrite noise-baselines.json
 
 import fs from "node:fs";
 import path from "node:path";
@@ -19,8 +22,6 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
 const WASM = path.join(ROOT, "web/public/wasm/core.js");
 const CORPUS = path.join(HERE, "data/photos");
-const BASELINES = path.join(HERE, "noise-baselines.json");
-const UPDATE = process.argv.includes("--update");
 
 const core = await (await import(pathToFileURL(WASM).href)).default();
 if (core._vice_abi_version() !== 10) {
@@ -68,18 +69,38 @@ function addShotNoise(d, a, readSigma, seed) {
 function upscale(bytes, lw, lh, ch, s, eps) {
   const ow = lw * s, oh = lh * s;
   const pin = core._malloc(bytes.length), pout = core._malloc(ow * oh * ch);
+  if (!pin || !pout) throw new Error("WASM OOM");
   core.HEAPU8.set(bytes, pin);
   const rc = eps === undefined
     ? core._vice_upscale(pin, lw, lh, ch, s, pout)
     : core._vice_upscale_noisy(pin, lw, lh, ch, s, pout, eps);
-  if (rc !== 0) throw new Error("rc " + rc);
+  if (rc !== 0) {
+    core._free(pin); core._free(pout);
+    throw new Error("rc " + rc);
+  }
   const out = Uint8Array.from(core.HEAPU8.subarray(pout, pout + ow * oh * ch));
   core._free(pin); core._free(pout);
   return out;
 }
 
+/** Max |block sum − s²·source|; 0 proves the exact-sum guarantee. */
+function maxBlockSumError(out, src, lw, lh, ch, s) {
+  let worst = 0;
+  for (let by = 0; by < lh; by++)
+    for (let bx = 0; bx < lw; bx++)
+      for (let c = 0; c < ch; c++) {
+        let sum = 0;
+        for (let dy = 0; dy < s; dy++)
+          for (let dx = 0; dx < s; dx++)
+            sum += out[((by * s + dy) * (lw * s) + bx * s + dx) * ch + c];
+        worst = Math.max(worst, Math.abs(sum - s * s * src[(by * lw + bx) * ch + c]));
+      }
+  return worst;
+}
+
 const files = fs.readdirSync(CORPUS).filter((f) => f.endsWith(".png")).sort();
 const rows = [];
+let exactSumError = 0;
 for (const file of files) {
   const img = readPNG(path.join(CORPUS, file));
   if (img.ch !== 3) continue;
@@ -89,7 +110,11 @@ for (const file of files) {
     const lw = img.w / s, lh = img.h / s;
     const lr = boxDown(img.data, img.w, img.h, s, img.ch);
     const base = Uint8Array.from(lr, (x) => Math.max(0, Math.min(255, Math.round(x))));
-    const cleanExact = psnr(toY(upscale(base, lw, lh, 3, s), 3), truth);
+    const exactOut = upscale(base, lw, lh, 3, s);
+    // The default path is the one that promises exact block sums; the noisy
+    // entries below intentionally waive it.
+    exactSumError = Math.max(exactSumError, maxBlockSumError(exactOut, base, lw, lh, 3, s));
+    const cleanExact = psnr(toY(exactOut, 3), truth);
     const cleanMode0 = psnr(toY(upscale(base, lw, lh, 3, s, 0), 3), truth);
     const cleanMode4 = psnr(toY(upscale(base, lw, lh, 3, s, 4), 3), truth);
     const noisyLr = addNoise(base, 8, 7);
@@ -124,19 +149,14 @@ const summary = {
 
 console.log("noise gate, " + rows.length + " images at 2x, synthetic sigma 8 on the LR");
 console.log("  clean input, eps=0: " + summary.cleanExact.toFixed(2) + " dB -> " +
-  (summary.cleanExact + summary.cleanCost0).toFixed(2) + " dB (cost " + summary.cleanCost0.toFixed(3) + " dB)");
+  (summary.cleanExact + summary.cleanCost0).toFixed(2) + " dB (delta " + (summary.cleanCost0 >= 0 ? "+" : "") + summary.cleanCost0.toFixed(3) + " dB)");
 console.log("  clean input, eps=4 (user over-declares): cost " + summary.cleanCost4.toFixed(3) + " dB");
 console.log("  noisy input: exact " + summary.noisyExact.toFixed(2) + " dB -> noisy path " +
   summary.noisyMode.toFixed(2) + " dB (gain " + summary.noisyGain.toFixed(3) + " dB)");
 console.log("  shot noise (sigma~3 dark .. 10 highlight): exact " + summary.shotExact.toFixed(2) +
   " dB -> eps 2 " + summary.shotEps2.toFixed(2) + " (" + (summary.shotEps2 - summary.shotExact).toFixed(3) +
   ") / eps 4 " + summary.shotEps4.toFixed(2) + " (" + (summary.shotEps4 - summary.shotExact).toFixed(3) + ")");
-
-if (UPDATE) {
-  fs.writeFileSync(BASELINES, JSON.stringify(summary, null, 2) + "\n");
-  console.log("  baselines written: " + path.relative(ROOT, BASELINES));
-  process.exit(0);
-}
+console.log("  exact-sum path: worst block-sum error " + exactSumError);
 
 // EXIF plumbing: a hand-built little-endian TIFF with an Exif sub-IFD carrying
 // PhotographicSensitivity, plus the ISO -> eps mapping.
@@ -154,14 +174,30 @@ function tiffWithIso(iso) {
   dv.setUint32(40, 0, true);
   return t;
 }
+/** Same IFD in Motorola order ("MM"), which the parser must also accept. */
+function tiffWithIsoBE(iso) {
+  const t = new Uint8Array(26);
+  const dv = new DataView(t.buffer);
+  t[0] = 0x4d; t[1] = 0x4d; // "MM"
+  dv.setUint16(2, 42, false);
+  dv.setUint32(4, 8, false);
+  dv.setUint16(8, 1, false);
+  dv.setUint16(10, 0x8827, false); dv.setUint16(12, 3, false); dv.setUint32(14, 1, false);
+  dv.setUint16(18, iso, false);
+  dv.setUint32(22, 0, false);
+  return t;
+}
 const exifOk = [800, 100, 3200].every((iso) => parseExifIso(tiffWithIso(iso)) === iso);
+const exifBeOk = [640, 1600, 6400].every((iso) => parseExifIso(tiffWithIsoBE(iso)) === iso);
 const mappingOk =
   epsFromIso(100) > 0 && epsFromIso(800) > epsFromIso(100) && epsFromIso(12800) <= 24 && epsFromIso(0) === 0;
 
 const checks = [
   ["EXIF ISO parses from a TIFF block", exifOk],
+  ["EXIF ISO parses from a big-endian TIFF block", exifBeOk],
   ["ISO -> eps is monotone and bounded", mappingOk],
-  ["enabling the mode on clean input (eps=0) costs < 0.10 dB", summary.cleanCost0 > -0.10],
+  ["default path still honours exact block sums", exactSumError === 0],
+  ["enabling the mode on clean input (eps=0) differs by < 0.10 dB", summary.cleanCost0 > -0.10],
   ["noisy input gains > 0.10 dB", summary.noisyGain > 0.10],
   [
     "shot noise gains (best of eps 2/4)",

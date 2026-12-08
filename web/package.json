@@ -7,7 +7,7 @@
     "dev": "next dev",
     "build": "next build && node scripts/generate-sw-precache.mjs",
     "start": "next start",
-    "lint": "eslint",
+    "lint": "eslint && tsc --noEmit",
     "e2e": "node scripts/e2e.mjs",
     "e2e:ui": "node scripts/e2e.mjs --ui"
   },

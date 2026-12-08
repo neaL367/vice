@@ -132,12 +132,12 @@ async function measureCore(label, est, fn) {
     failed++;
     return;
   }
-  const ok = est >= grown;
+  const carried = est >= grown && grown > 0;
   console.log(
     `  ${label}: measured ${(grown / 1048576).toFixed(0)}MB, estimate ${(est / 1048576).toFixed(0)}MB ` +
-      `${est <= PEAK_CAP_BYTES ? "admitted" : "refused"} ${ok ? "ok" : "UNDER-COUNTS"}`,
+      `${est <= PEAK_CAP_BYTES ? "admitted" : "refused"} ${carried ? "ok" : grown === 0 ? "NEVER-GREW" : "UNDER-COUNTS"}`,
   );
-  if (!ok) failed++;
+  if (!carried) failed++;
 }
 
 // 16-bit entry, with the I/O shape its studio admission charges.
@@ -197,9 +197,40 @@ for (const scale of [2, 8]) {
   });
 }
 
-// Burst entry (3 frames at 2x; registration + fusion scratch).
+// Tiled 16-bit entry at the per-tile geometry (one lane's 16-bit budget). The
+// lane count for this path is derived from the same estimate, so measuring it
+// is what makes the 16-bit dispatch/lane model checkable.
 {
-  const w = 256, h = 256, ch = 4, scale = 2, framesN = 3;
+  const ch = 4, scale = 4;
+  const w = PADDED_TILE, h = PADDED_TILE;
+  await measureCore(
+    `ranged u16 4x tile ch4`,
+    EST(w, h, scale, { src: ch * 2 + 4, dst: ch * 2 + 4 }),
+    (core) => {
+      const samples = new Uint16Array(w * h * ch).map((_, i) => (i * 37) & 65535);
+      const pin = core._malloc(samples.length * 2);
+      core.HEAPU16.set(samples, pin >> 1);
+      const pout = core._malloc(w * scale * h * scale * ch * 2);
+      const pr = core._malloc(64);
+      const dv = new DataView(core.HEAPU8.buffer, pr, 64);
+      for (let c = 0; c < ch; c++) {
+        dv.setFloat64(c * 16, 0, true);
+        dv.setFloat64(c * 16 + 8, 65535, true);
+      }
+      const rc = core._vice_upscale_ranged_u16(pin, w, h, ch, scale, pout, pr);
+      core._free(pin);
+      core._free(pout);
+      core._free(pr);
+      return rc;
+    },
+  );
+}
+
+// Burst entry (4 frames at 2x; registration + fusion scratch). The old 256px
+// case fit inside the 64MB initial heap, so `grown` measured 0 and the model was
+// never tested; this geometry must extend memory.
+{
+  const w = 1024, h = 1024, ch = 4, scale = 2, framesN = 4;
   await measureCore(`burst 2x ${w}x${h} ${framesN} frames`, ESTB(w, h, scale, framesN), (core) => {
     const ptrs = [];
     for (let k = 0; k < framesN; k++) {

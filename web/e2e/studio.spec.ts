@@ -494,8 +494,9 @@ test("works offline after first load", async ({ page, context }) => {
   expect(errors).toEqual([]);
 });
 
-// Tiling: a 1600px input exceeds the whole-image memory budget, so the
-// engine splits it into halo tiles with per-tile progress — same pixels out.
+// Tiling: at 1600px the tiled peak is cheaper than the whole-image estimate,
+// so the studio splits it into halo tiles with per-tile progress — same pixels
+// out, including across both seams.
 test("large input upscales through tiles", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -510,6 +511,9 @@ test("large input upscales through tiles", async ({ page }) => {
   });
 
   await page.getByRole("button", { name: "Upscale" }).click();
+  // Per-tile progress is the tiled lane's signature; the whole-image lane shows
+  // an elapsed timer instead.
+  await expect(page.getByRole("progressbar")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 180000 });
   const dims = await page.evaluate(() => {
     const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement | null;
@@ -517,16 +521,50 @@ test("large input upscales through tiles", async ({ page }) => {
     return { w: c.width, h: c.height };
   });
   expect(dims).toEqual({ w: 3200, h: 3200 });
-  // Step survives tiling: dark left, bright right, no blank seams.
+  // Step survives tiling: dark left, bright right, no blank seams. Sample both
+  // tile boundaries (source 512/1024 -> output 1024/2048) as well as the ends.
   const spread = await page.evaluate(() => {
     const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement | null;
     if (!c) throw new Error("output canvas missing");
     const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
     const at = (x: number, y: number) => d[(y * c.width + x) * 4];
-    return { left: at(100, 100), right: at(3100, 100), mid: at(1600, 1600) };
+    return {
+      left: at(100, 100),
+      right: at(3100, 100),
+      mid: at(1600, 1600),
+      seamA: at(1024, 100),
+      seamB: at(2048, 100),
+    };
   });
   expect(spread.left).toBeLessThan(64);
   expect(spread.right).toBeGreaterThan(191);
+  expect(spread.seamA).toBeLessThan(64);
+  expect(spread.seamB).toBeGreaterThan(191);
+  expect(errors).toEqual([]);
+});
+
+// Cancel must settle the job and restore an actionable state, not leave the
+// spinner (or a wedged worker pool) behind. A tiled job gives enough time to
+// cancel deterministically.
+test("cancel returns the studio to a ready state", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("/");
+  await expect(page.getByText("Upscale your image")).toBeVisible();
+
+  const buffer = makeBmp({ width: 1600, height: 1600, value: (x) => (x < 800 ? 0 : 255) });
+  await page.locator('input[type="file"]').first().setInputFiles({
+    name: "cancel.bmp",
+    mimeType: "image/bmp",
+    buffer,
+  });
+  await page.getByRole("button", { name: "Upscale" }).click();
+  await expect(page.getByRole("progressbar")).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Cancel processing" }).click();
+
+  // The dock returns to Upscale, and the stage no longer shows the busy card.
+  await expect(page.getByRole("button", { name: "Upscale" })).toBeVisible();
+  await expect(page.getByText("Processing…")).toBeHidden();
   expect(errors).toEqual([]);
 });
 test("divider hint shows until first drag", async ({ page }) => {

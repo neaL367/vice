@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { makeGrayPng } from "./fixtures/png";
+import { needsTiling } from "../lib/engine";
 
 // This package is ESM ("type": "module"), so __dirname does not exist here.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -38,28 +40,42 @@ test("high-ISO photo offers noise tolerance but never auto-arms it", async ({ pa
   expect(errors).toEqual([]);
 });
 // A noisy photo is normally larger than one tile, so the noise path has to tile.
-// This is the only end-to-end proof that it does: 700px wide forces the tiled
-// branch (TILE=512) and the result must still come back badged.
+// This is the only end-to-end proof that it does. The old 700x500 fixture does
+// NOT need tiling (whole-image is cheaper there), so the test silently ran the
+// whole-image noisy entry; this 1600² source is asserted against needsTiling().
 test("noise tolerance tiles on an image larger than one tile", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
 
-  const copy = path.join(os.tmpdir(), "vice-iso3200-large.jpg");
-  fs.copyFileSync(path.resolve(HERE, "fixtures/iso3200-large.jpg"), copy);
+  const w = 1600;
+  const h = 1600;
+  expect(needsTiling(w, h, 2)).toBe(true);
+  const buffer = makeGrayPng({
+    width: w,
+    height: h,
+    iso: 3200,
+    value: (x, y) =>
+      Math.round(128 + 70 * Math.sin(x / 41) + 40 * Math.sin(y / 17) + 20 * Math.sin((x + y) / 9)),
+  });
 
   await page.goto("/");
-  await page.locator('input[type="file"]').first().setInputFiles(copy);
+  await page.locator('input[type="file"]').first().setInputFiles({
+    name: "iso3200-large.png",
+    mimeType: "image/png",
+    buffer,
+  });
   await page.getByRole("button", { name: /Noise · ISO 3200/ }).click();
   await page.getByRole("button", { name: "Upscale" }).click();
 
-  await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 120_000 });
+  // Per-tile progress is what the whole-image lane does not show.
+  await expect(page.getByRole("progressbar")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 200_000 });
   await expect(page.getByText(/sums waived/)).toBeVisible();
-  // 700x500 at the default 2x.
   const dims = await page.evaluate(() => {
     const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement;
     return { w: c.width, h: c.height };
   });
-  expect(dims).toEqual({ w: 1400, h: 1000 });
+  expect(dims).toEqual({ w: w * 2, h: h * 2 });
 
   // Verify must surface the waiver rather than pretending: this path does not
   // pin block sums, and the readout says by how much.

@@ -52,6 +52,10 @@ export function channelRanges16(samples: Uint16Array, ch: number): Float64Array 
 
 export interface TileGeometry {
   tileId: number;
+  /** Output scale of this run (reply dimensions are source px × scale). */
+  scale: number;
+  /** Samples per output pixel: 4 for RGBA8, ch for 16-bit. */
+  bytesPerPixel: number;
   /** Padded tile size (includes halo). */
   pw: number;
   ph: number;
@@ -72,6 +76,8 @@ export interface TileReply {
   validH: number;
   vx0: number;
   vy0: number;
+  vx1: number;
+  vy1: number;
   residual: number;
 }
 
@@ -107,6 +113,7 @@ const DEFAULT_TIMEOUT_MS = 90_000;
 export class TileRun<T extends TileGeometry> {
   private settled = false;
   private readonly jobs: T[];
+  private readonly jobById = new Map<number, T>();
   private readonly done = new Set<number>();
   private readonly total: number;
   private readonly slots = new Map<Worker, { job: T | null; assignedAt: number }>();
@@ -122,6 +129,7 @@ export class TileRun<T extends TileGeometry> {
     this.jobs = opts.jobs;
     this.total = opts.jobs.length;
     this.budget = opts.respawnBudget ?? opts.lanes * 2;
+    for (const job of opts.jobs) this.jobById.set(job.tileId, job);
   }
 
   run(): Promise<void> {
@@ -216,9 +224,20 @@ export class TileRun<T extends TileGeometry> {
     worker.terminate();
 
     const canContinue = this.budget-- > 0;
+    // A replacement that cannot be constructed is fatal for this run; it must
+    // not throw out of the watchdog/listener before fail() settles the promise.
+    let fresh: Worker | null = null;
+    try {
+      fresh = this.opts.replaceWorker(lane, worker);
+    } catch {
+      fresh = null;
+    }
     // Repair the pool even when this run gives up: the next run would
     // otherwise attach to the terminated worker and post into the void.
-    const fresh = this.opts.replaceWorker(lane, worker);
+    if (!fresh) {
+      this.fail(new Error(reason));
+      return;
+    }
     this.slots.set(fresh, { job: null, assignedAt: 0 });
     this.laneByWorker.set(fresh, lane);
     this.attach(fresh, lane);
@@ -241,7 +260,16 @@ export class TileRun<T extends TileGeometry> {
     this.slots.delete(worker);
     worker.terminate();
     const canContinue = this.budget-- > 0;
-    const fresh = this.opts.replaceWorker(lane, worker);
+    let fresh: Worker | null = null;
+    try {
+      fresh = this.opts.replaceWorker(lane, worker);
+    } catch {
+      fresh = null;
+    }
+    if (!fresh) {
+      this.fail(new Error(reason));
+      return;
+    }
     const slot = { job: null as T | null, assignedAt: 0 };
     this.slots.set(fresh, slot);
     this.laneByWorker.set(fresh, lane);
@@ -271,12 +299,34 @@ export class TileRun<T extends TileGeometry> {
       const slot = this.slots.get(worker);
       if (!slot) return;
       slot.job = null;
+      // A reply is only meaningful if it describes THIS run's job: check the
+      // tile id, the owned geometry and the exact payload size before any of it
+      // reaches the stitch buffer. A drift that passed the shape narrower used
+      // to be added to `done` and then throw out of this listener.
+      const job = this.jobById.get(reply.tileId);
+      const expectedW = job ? (job.vx1 - job.vx0) * job.scale : -1;
+      const expectedH = job ? (job.vy1 - job.vy0) * job.scale : -1;
+      const geometryOk =
+        job !== undefined &&
+        reply.validW === expectedW && reply.validH === expectedH &&
+        reply.vx0 === job.vx0 && reply.vx1 === job.vx1 &&
+        reply.vy0 === job.vy0 && reply.vy1 === job.vy1 &&
+        reply.data.length === expectedW * expectedH * job.bytesPerPixel;
+      if (!geometryOk) {
+        this.fail(new Error(`Tile ${reply.tileId} reply does not match its job geometry`));
+        return;
+      }
       // A terminated worker's last reply can still arrive while the tile is
       // being recomputed elsewhere; count each tile once.
       if (!this.done.has(reply.tileId)) {
         this.done.add(reply.tileId);
-        this.opts.onReply(reply);
-        this.opts.onProgress(this.done.size, this.total);
+        try {
+          this.opts.onReply(reply);
+          this.opts.onProgress(this.done.size, this.total);
+        } catch (e) {
+          this.fail(e instanceof Error ? e : new Error(String(e)));
+          return;
+        }
       }
       if (this.done.size === this.total) {
         this.finish();

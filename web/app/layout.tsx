@@ -22,7 +22,9 @@ export const metadata: Metadata = {
   description: "Enlarge images on-device. No uploads, no AI — clean math, drag to compare.",
   icons: {
     icon: "/icon.svg",
-    apple: "/icon.svg",
+    // No `apple` entry: iOS wants a PNG apple-touch-icon, and pointing it at
+    // the SVG is ignored by the convention (the manifest still carries the
+    // scalable icon for browsers that support it).
   },
 };
 

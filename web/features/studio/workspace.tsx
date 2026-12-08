@@ -10,7 +10,7 @@ import { verifyBlockSums, verifyBlockSums16 } from "../../lib/verify";
 import { epsFromIso, lookupIso } from "../../lib/exif";
 import { decodeFile, useStudioJob } from "./use-studio-job";
 import { useView } from "./use-view";
-import { fitsEightX, BURST_MAX_FRAMES } from "../../lib/engine";
+import { eightXMaxSide, fitsEightX, ioForChannels, BURST_MAX_FRAMES } from "../../lib/engine";
 
 // Workspace owns job + view state. Layout pinning:
 // - the measured box fills the area; canvas never positions chrome;
@@ -40,16 +40,23 @@ export function Workspace() {
     }
     try {
       const { image, name } = await decodeFile(f);
-      // A scale chosen for the previous image may be illegal here (8x has an
-      // input cap); the dock disables the button but the active state would
-      // otherwise survive and be used by the next Upscale.
-      if (scale === 8 && !fitsEightX(image.w, image.h)) setScale(2);
-      setPickError(null);
-      setInstance((n) => n + 1);
-      openImage(image, name);
+      accept(image, name);
     } catch {
       setPickError("We couldn't read this image. Try another image.");
     }
+  }
+
+  /** Shared acceptance for every decode entry point (drop, picker, paste). */
+  function accept(image: StudioImage, name: string) {
+    // A scale chosen for the previous image may be illegal here (8× has a
+    // depth-aware input cap); the dock disables the button but the active state
+    // would otherwise survive and be used by the next Upscale.
+    const precise = lookupPreciseSource(image.data);
+    if (scale === 8 && !fitsEightX(image.w, image.h, precise ? ioForChannels(precise.ch) : undefined))
+      setScale(2);
+    setPickError(null);
+    setInstance((n) => n + 1);
+    openImage(image, name);
   }
 
   // Multi-file drop/pick opens a burst (frame 0 = reference). Burst fusion
@@ -66,7 +73,6 @@ export function Workspace() {
     }
     try {
       const decoded = await Promise.all(imgs.map((f) => decodeFile(f)));
-      if (scale === 8 || scale === 3) setScale(2);
       try {
         openBurst(decoded);
       } catch (e) {
@@ -75,6 +81,9 @@ export function Workspace() {
         setPickError(e instanceof Error ? e.message : "We couldn't use these images.");
         return;
       }
+      // Only mutate the scale AFTER the burst was accepted: a refused burst
+      // must not silently change the user's selection.
+      if (scale === 8 || scale === 3) setScale(2);
       setPickError(null);
       setInstance((n) => n + 1);
     } catch {
@@ -196,7 +205,7 @@ export function Workspace() {
   if (job.kind === "idle") {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <Dropzone onImage={openImage} onBurst={takeBurst} pickError={pickError} />
+        <Dropzone onImage={accept} onBurst={takeBurst} pickError={pickError} />
       </div>
     );
   }
@@ -289,6 +298,10 @@ function ActiveWorkspace({
   const noiseIso = lookupIso(input.data)?.iso ?? null;
   const [noiseOn, setNoiseOn] = useState(false);
   const preciseSrc = lookupPreciseSource(input.data);
+  // The 8× cap is depth-aware: 16-bit RGB/RGBA moves more bytes than RGBA8, so
+  // the advertised 384px side can still exceed the byte ceiling.
+  const preciseIo = preciseSrc ? ioForChannels(preciseSrc.ch) : undefined;
+  const eightXLimit = eightXMaxSide(preciseIo);
 
   // The guarantee, measured on the result the user is looking at. Noise-mode
   // results are expected to fail it (that path waives it), so the readout is
@@ -371,12 +384,16 @@ function ActiveWorkspace({
         if (dragDepth.current === 0) setDragOver(false);
       }}
       onDrop={(e) => {
-        const fs = imageFiles(e.dataTransfer);
-        if (fs.length === 0) return;
+        // Cancel the browser's default (navigate to / open the dropped file)
+        // for ANY file drop, even when it contains no images: onDragOver
+        // already accepted the drag, so returning early used to unload the
+        // in-memory job and leave the overlay stuck.
+        if (!e.dataTransfer?.types.includes("Files")) return;
         e.preventDefault();
         dragDepth.current = 0;
         setDragOver(false);
-        pickRef.current(fs);
+        const fs = imageFiles(e.dataTransfer);
+        if (fs.length > 0) pickRef.current(fs);
       }}
     >
       {/* Slim header: brand · file meta · status · zoom */}
@@ -402,6 +419,8 @@ function ActiveWorkspace({
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <span
+            role="status"
+            aria-live="polite"
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium ${
               job.kind === "done"
                 ? "border-[#2f4a2f] bg-[#122416] text-[#9fd6a4]"
@@ -524,7 +543,12 @@ function ActiveWorkspace({
             zoomed={zoomed}
             dragging={dragging}
             mode={viewMode}
-            onPointerDown={onPointerDown}
+            onPointerDown={(e) => {
+              // Dragging the image or the divider both count as a touch: the
+              // comparison gesture may start on the canvas, not only the grip.
+              setTouched(true);
+              onPointerDown(e);
+            }}
             onWheel={onWheel}
             onDoubleClick={onDoubleClick}
             onKeyDown={(e) => {
@@ -572,7 +596,8 @@ function ActiveWorkspace({
               ? `${job.output.w}×${job.output.h}`
               : `${input.w * scale}×${input.h * scale}`
           }
-          canUse8={fitsEightX(input.w, input.h)}
+          canUse8={fitsEightX(input.w, input.h, preciseIo)}
+          eightXLimit={eightXLimit}
           isBurst={framesN > 1}
           canRun={job.kind === "ready" || job.kind === "done" || job.kind === "error"}
           working={working}

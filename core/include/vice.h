@@ -30,9 +30,11 @@ int vice_upscale(const unsigned char* in, int w, int h, int ch, int scale, unsig
 /* Tiled-reconstruction entry: same contract as vice_upscale (scales 2, 3, 4)
  * except the per-channel clamp range is caller-supplied (2×ch doubles:
  * lo,hi per channel) instead of tile-local — keeps tiled runs consistent
- * with whole-image runs. clamp_lo_hi entries must be finite with lo ≤ hi
- * per channel (NaN/inf or an inverted range returns -1). Used by the web
- * worker for large inputs. */
+ * with whole-image runs. clamp_lo_hi entries must be finite, ordered
+ * (lo ≤ hi) and inside the entry's sample domain: 0..255 for this 8-bit
+ * entry, 0..65535 for vice_upscale_ranged_u16. NaN/inf, an inverted range or a
+ * value outside that domain returns -1 (it is a caller bug, not a clamp to
+ * honour). Used by the web worker for large inputs. */
 int vice_upscale_ranged(const unsigned char* in, int w, int h, int ch, int scale,
                         unsigned char* out, const double* clamp_lo_hi);
 
@@ -61,8 +63,11 @@ int vice_upscale_progressive(const unsigned char* in, int w, int h, int ch, int 
  * The reconstruction itself runs in 0..255 level units (sample/257, exact since
  * 65535 = 255×257), so eta2 and the descriptor thresholds keep their calibrated
  * meaning and a u16 image whose samples are all k×257 reproduces the 8-bit
- * result scaled by k, bit for bit. Precision above 8 bits is therefore carried
- * by the quantiser and the target, not by re-tuning the engine. */
+ * result scaled by k, with exact s²×257k block sums. (Per-sample values differ
+ * by at most one 8-bit level — 257 u16 units — because the output quantiser
+ * works on the finer grid; it is not bit-identical.) Precision above 8 bits is
+ * therefore carried by the quantiser and the target, not by re-tuning the
+ * engine. */
 int vice_upscale_u16(const uint16_t* in, int w, int h, int ch, int scale, uint16_t* out);
 
 /* ABI v7: tiled 16-bit reconstruction. Same contract as vice_upscale_ranged
@@ -81,9 +86,10 @@ int vice_upscale_ranged_u16(const uint16_t* in, int w, int h, int ch, int scale,
  * to the input. eps is the declared noise level in the buffer's own sample units
  * (0..255 or 0..65535); pass 0 to reduce to plain (unprojected) back-projection.
  *
- * Measured on the Kodak corpus with synthetic noise (see tools/eval/check-noise.mjs):
- * +0.33 dB at sigma 8 and +0.83 dB at sigma 16 when eps is near the true level,
- * against a clean-input cost of about 0.02 dB. eps is NOT estimated in-engine —
+ * Measured on the Kodak corpus with synthetic noise (see tools/eval/check-noise.mjs,
+ * 24 images at 2x): +0.29 dB at sigma 8 uniform noise and +0.22 dB under the
+ * shot-noise regime (sigma ~3 dark to ~10.5 highlight), against a clean-input
+ * change of ~+0.03 dB (no measurable cost). eps is NOT estimated in-engine —
  * it must come from the caller (the studio derives it from EXIF ISO). Scales
  * 2, 3, 4, 8 (4 and 8 staged). */
 int vice_upscale_noisy(const uint8_t* in, int w, int h, int ch, int scale,

@@ -122,6 +122,30 @@ void quantize_exact(const double* blk, int s, double target, Sample* out) {
   }
   for (int i = 0; i < n; i++) out[i] = static_cast<Sample>(vals[i]);
 }
+
+// One channel's block quantisation: read the fitted HR plane through `pixel`
+// (identity for level-unit paths, ×257 for the 16-bit gather, sRGB transfer for
+// the linear driver), pin every block to `target(by,bx)`, scatter interleaved.
+// Every product path used to carry its own copy of this loop.
+template <typename Sample, int MAXV, typename PixelFn, typename TargetFn>
+void quantize_channel_blocks(const std::vector<double>& x, int w, int h, int scale, int ow,
+                             int ch, int c, PixelFn pixel, TargetFn target, Sample* out) {
+  const int s2 = scale * scale;
+  std::vector<double> blk(static_cast<size_t>(s2));
+  std::vector<Sample> qblk(static_cast<size_t>(s2));
+  for (int by = 0; by < h; by++)
+    for (int bx = 0; bx < w; bx++) {
+      for (int dy = 0; dy < scale; dy++)
+        for (int dx = 0; dx < scale; dx++)
+          blk[(size_t)dy * scale + dx] =
+              pixel(x[(size_t)(by * scale + dy) * ow + bx * scale + dx]);
+      quantize_exact<Sample, MAXV>(blk.data(), scale, target(by, bx), qblk.data());
+      for (int dy = 0; dy < scale; dy++)
+        for (int dx = 0; dx < scale; dx++)
+          out[(size_t)((by * scale + dy) * ow + bx * scale + dx) * ch + c] =
+              qblk[(size_t)dy * scale + dx];
+    }
+}
 }  // namespace
 
 unsigned vice_abi_version(void) { return VICE_ABI_VERSION; }
@@ -184,19 +208,9 @@ double upscale_channel(const std::vector<double>& lr, int w, int h, int scale,
     return 0.0;
   }
   const int s2 = scale * scale;
-  std::vector<double> blk((size_t)s2);
-  std::vector<unsigned char> qblk((size_t)s2);
-  for (int by = 0; by < h; by++)
-    for (int bx = 0; bx < w; bx++) {
-      for (int dy = 0; dy < scale; dy++)
-        for (int dx = 0; dx < scale; dx++)
-          blk[(size_t)dy * scale + dx] = fit.x[(size_t)(by * scale + dy) * ow + bx * scale + dx];
-      quantize_exact<unsigned char, 255>(blk.data(), scale, (double)s2 * lr[(size_t)by * w + bx], qblk.data());
-      for (int dy = 0; dy < scale; dy++)
-        for (int dx = 0; dx < scale; dx++)
-          out[(size_t)((by * scale + dy) * ow + bx * scale + dx) * ch + c] =
-              qblk[(size_t)dy * scale + dx];
-    }
+  quantize_channel_blocks<unsigned char, 255>(
+      fit.x, w, h, scale, ow, ch, c, [](double v) { return v; },
+      [&](int by, int bx) { return static_cast<double>(s2) * lr[(size_t)by * w + bx]; }, out);
   return fit.worst;
 }
 
@@ -220,22 +234,12 @@ double upscale_channel_u16(const std::vector<double>& lr, const unsigned short* 
     return 0.0;
   }
   const int s2 = scale * scale;
-  std::vector<double> blk((size_t)s2);
-  std::vector<unsigned short> qblk((size_t)s2);
-  for (int by = 0; by < h; by++)
-    for (int bx = 0; bx < w; bx++) {
-      for (int dy = 0; dy < scale; dy++)
-        for (int dx = 0; dx < scale; dx++)
-          blk[(size_t)dy * scale + dx] =
-              fit.x[(size_t)(by * scale + dy) * ow + bx * scale + dx] * 257.0;
-      quantize_exact<unsigned short, 65535>(
-              blk.data(), scale,
-              (double)s2 * (double)src[(size_t)(by * w + bx) * ch + c], qblk.data());
-      for (int dy = 0; dy < scale; dy++)
-        for (int dx = 0; dx < scale; dx++)
-          out[(size_t)((by * scale + dy) * ow + bx * scale + dx) * ch + c] =
-              qblk[(size_t)dy * scale + dx];
-    }
+  quantize_channel_blocks<unsigned short, 65535>(
+      fit.x, w, h, scale, ow, ch, c, [](double v) { return v * 257.0; },
+      [&](int by, int bx) {
+        return static_cast<double>(s2) * static_cast<double>(src[(size_t)(by * w + bx) * ch + c]);
+      },
+      out);
   return fit.worst;
 }
 }  // namespace
@@ -402,11 +406,18 @@ int vice_upscale_ranged_noisy(const unsigned char* in, int w, int h, int ch, int
                               double shot_a, double shot_b, double shot_k) {
   // shot_k > 0 selects the signal-dependent form; k == 0 is the scalar one.
   // Both are validated regardless, so a caller cannot smuggle a NaN through the
-  // unused branch and have it reach the soft threshold later.
+  // unused branch and have it reach the soft threshold later. Finite inputs can
+  // still overflow the derived threshold (a·255+b or k·sqrt(...) → +inf), which
+  // would zero every residual and return rc=0 looking successful. That check
+  // only applies to the branch that reads a/b: the documented scalar form
+  // (k = 0) must not be rejected because an unused coefficient overflows.
+  const bool shot_form = shot_k > 0.0;
   if (!in || !out || !clamp_lo_hi || !dims_fit_int(w, h, scale) ||
       (ch != 1 && ch != 3 && ch != 4) || (scale != 2 && scale != 3 && scale != 4) ||
       !valid_eps(eps) || !valid_eps(shot_a) || !valid_eps(shot_b) || !std::isfinite(shot_k) ||
-      shot_k < 0.0)
+      shot_k < 0.0 ||
+      (shot_form && (!std::isfinite(shot_a * 255.0 + shot_b) ||
+                     !std::isfinite(shot_k * std::sqrt(shot_a * 255.0 + shot_b)))))
     return -1;
   // Same domain rule as vice_upscale_ranged_u16 (which bounds 0..65535): the
   // 8-bit entries work in 0..255 level units, so a range outside that is a
@@ -482,45 +493,11 @@ int vice_upscale_progressive(const unsigned char* in, int w, int h, int ch, int 
   const int ow = w * scale;
   double worst = 0.0;
   std::vector<double> lr(static_cast<size_t>(w) * h);
-  std::vector<double> blk(static_cast<size_t>(scale) * scale);
-  std::vector<unsigned char> qblk(static_cast<size_t>(scale) * scale);
   for (int c = 0; c < ch; c++) {
     for (int i = 0; i < w * h; i++) lr[(size_t)i] = in[(size_t)i * ch + c];
-    const size_t n_lr = static_cast<size_t>(w) * h;
-    const double v0 = lr[0];
-    bool is_constant = true;
-    for (size_t i = 1; i < n_lr; ++i) {
-      if (lr[i] != v0) {
-        is_constant = false;
-        break;
-      }
-    }
-    if (is_constant) {
-      const unsigned char b0 = static_cast<unsigned char>(std::round(std::max(0.0, std::min(255.0, v0))));
-      const int oh = h * scale;
-      for (int by = 0; by < oh; ++by) {
-        const size_t row_offset = static_cast<size_t>(by) * ow * ch + c;
-        for (int bx = 0; bx < ow; ++bx) {
-          out[row_offset + static_cast<size_t>(bx) * ch] = b0;
-        }
-      }
-      continue;
-    }
-
-    const vice::DeblockParams deblock{kDeblockEta3, 0.5};
-    auto p = vice::reconstruct_progressive(lr, w, h, scale, VICE_ITERS, nullptr, &deblock);
-    for (const auto& st : p.stages) worst = std::max(worst, st.residual_vs_y);
-    for (int by = 0; by < h; by++)
-      for (int bx = 0; bx < w; bx++) {
-        for (int dy = 0; dy < scale; dy++)
-          for (int dx = 0; dx < scale; dx++)
-            blk[(size_t)dy * scale + dx] = p.final[(size_t)(by * scale + dy) * ow + bx * scale + dx];
-        quantize_exact<unsigned char, 255>(blk.data(), scale, (double)(scale * scale) * lr[(size_t)by * w + bx], qblk.data());
-        for (int dy = 0; dy < scale; dy++)
-          for (int dx = 0; dx < scale; dx++)
-            out[(size_t)((by * scale + dy) * ow + bx * scale + dx) * ch + c] =
-                qblk[(size_t)dy * scale + dx];
-      }
+    // upscale_channel owns the constant fast path and the 2 vs 4/8 stage split,
+    // so this entry is the same reconstruction with a narrower scale set.
+    worst = std::max(worst, upscale_channel(lr, w, h, scale, out, ow, ch, c, nullptr));
   }
   g_last_residual = worst;
   return 0;
@@ -538,8 +515,6 @@ int vice_upscale_burst(const unsigned char* const* in, int n, int w, int h, int 
       if (!std::isfinite(shifts_or_null[k])) return -1;
   const int ow = w * scale;
   double worst = 0.0;
-  std::vector<double> blk(static_cast<size_t>(scale) * scale);
-  std::vector<unsigned char> qblk(static_cast<size_t>(scale) * scale);
   // Registration is a property of the scene, not of a channel: estimate it once
   // on luma (or the single plane for grayscale) and fuse every channel with the
   // same shifts and kept set. Oracle shifts (probes) skip estimation entirely.
@@ -571,17 +546,10 @@ int vice_upscale_burst(const unsigned char* const* in, int n, int w, int h, int 
     for (int i = 0; i < w * h; i++) lr0[(size_t)i] = in[0][(size_t)i * ch + c];
     auto b = vice::reconstruct_burst(frames, w, h, scale, VICE_ITERS, registration);
     worst = std::max(worst, b.residual_vs_ref);
-    for (int by = 0; by < h; by++)
-      for (int bx = 0; bx < w; bx++) {
-        for (int dy = 0; dy < scale; dy++)
-          for (int dx = 0; dx < scale; dx++)
-            blk[(size_t)dy * scale + dx] = b.x[(size_t)(by * scale + dy) * ow + bx * scale + dx];
-        quantize_exact<unsigned char, 255>(blk.data(), scale, (double)(scale * scale) * lr0[(size_t)by * w + bx], qblk.data());
-        for (int dy = 0; dy < scale; dy++)
-          for (int dx = 0; dx < scale; dx++)
-            out[(size_t)((by * scale + dy) * ow + bx * scale + dx) * ch + c] =
-                qblk[(size_t)dy * scale + dx];
-      }
+    const int s2 = scale * scale;
+    quantize_channel_blocks<unsigned char, 255>(
+        b.x, w, h, scale, ow, ch, c, [](double v) { return v; },
+        [&](int by, int bx) { return static_cast<double>(s2) * lr0[(size_t)by * w + bx]; }, out);
   }
   g_last_residual = worst;
   return 0;
@@ -618,24 +586,16 @@ double linear_upscale(const unsigned char* in, int w, int h, int ch, int scale,
       HR[(size_t)c] = std::move(r.x);
     }
   }
-  std::vector<double> blk((size_t)scale * scale);
-  std::vector<unsigned char> qblk((size_t)scale * scale);
-  for (int by = 0; by < h; by++)
-    for (int bx = 0; bx < w; bx++) {
-      const size_t s0 = ((size_t)by * w + bx) * ch;
-      for (int c = 0; c < ch; c++) {
-        for (int dy = 0; dy < scale; dy++)
-          for (int dx = 0; dx < scale; dx++) {
-            double lin = HR[(size_t)c][(size_t)(by * scale + dy) * ow + bx * scale + dx] / 255.0;
-            blk[(size_t)dy * scale + dx] = linear_to_srgb(lin) * 255.0;
-          }
-        quantize_exact<unsigned char, 255>(blk.data(), scale, (double)(scale * scale) * in[s0 + c], qblk.data());
-        for (int dy = 0; dy < scale; dy++)
-          for (int dx = 0; dx < scale; dx++)
-            out[(size_t)((by * scale + dy) * ow + bx * scale + dx) * ch + c] =
-                qblk[(size_t)dy * scale + dx];
-      }
-    }
+  const int s2 = scale * scale;
+  for (int c = 0; c < ch; c++) {
+    quantize_channel_blocks<unsigned char, 255>(
+        HR[(size_t)c], w, h, scale, ow, ch, c,
+        [](double v) { return linear_to_srgb(v / 255.0) * 255.0; },
+        [&](int by, int bx) {
+          return static_cast<double>(s2) * in[((size_t)by * w + bx) * ch + c];
+        },
+        out);
+  }
   return worst;
 }
 }  // namespace vice
@@ -653,26 +613,16 @@ AutoImageResult upscale_auto_rgb(const unsigned char* in, int w, int h, int ch, 
     return res;
   const int ow = w * scale;
   std::vector<double> lr((size_t)w * h);
-  std::vector<double> blk((size_t)scale * scale);
-  std::vector<unsigned char> qblk((size_t)scale * scale);
   double worst = 0.0;
   for (int c = 0; c < ch; c++) {
     for (int i = 0; i < w * h; i++) lr[(size_t)i] = in[(size_t)i * ch + c];
     auto r = vice::reconstruct_ibp_auto(lr, w, h, scale, policy);
     worst = std::max(worst, r.residuals.back());
     res.iters_used[c] = r.iters_used;
-    for (int by = 0; by < h; by++)
-      for (int bx = 0; bx < w; bx++) {
-        for (int dy = 0; dy < scale; dy++)
-          for (int dx = 0; dx < scale; dx++)
-            blk[(size_t)dy * scale + dx] = r.x[(size_t)(by * scale + dy) * ow + bx * scale + dx];
-        quantize_exact<unsigned char, 255>(blk.data(), scale, (double)(scale * scale) * lr[(size_t)by * w + bx],
-                       qblk.data());
-        for (int dy = 0; dy < scale; dy++)
-          for (int dx = 0; dx < scale; dx++)
-            out[(size_t)((by * scale + dy) * ow + bx * scale + dx) * ch + c] =
-                qblk[(size_t)dy * scale + dx];
-      }
+    const int s2 = scale * scale;
+    quantize_channel_blocks<unsigned char, 255>(
+        r.x, w, h, scale, ow, ch, c, [](double v) { return v; },
+        [&](int by, int bx) { return static_cast<double>(s2) * lr[(size_t)by * w + bx]; }, out);
   }
   res.residual = worst;
   return res;

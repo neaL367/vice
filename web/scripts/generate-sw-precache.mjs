@@ -39,9 +39,7 @@ function scanStatic() {
     for (const e of entries) {
       const p = path.join(dir, e.name);
       if (e.isDirectory()) walk(p);
-      else if (e.isFile() && e.name.endsWith(".js") && p.includes("chunks")) {
-        out.push(p);
-      }
+      else if (e.isFile() && /\.(js|css|woff2?|ttf)$/.test(e.name)) out.push(p);
     }
   };
   if (fs.existsSync(staticDir)) walk(staticDir);
@@ -199,12 +197,20 @@ if (!cachePattern.test(sw)) throw new Error("CACHE line not found in sw.js");
 // cache-first SW would then serve the old engine forever. Hash the bytes of
 // every entry that resolves to a file, plus the URLs themselves.
 function generation() {
+  // Route URLs whose body Next renders into server output rather than a file
+  // under public/. Hashing only the URL left a manifest-only change invisible.
+  const routeBodies = {
+    "/": path.join(nextDir, "server/app/index.html"),
+    "/manifest.webmanifest": path.join(nextDir, "server/app/manifest.webmanifest.body"),
+    "/favicon.ico": path.join(nextDir, "server/app/favicon.ico.body"),
+  };
   const hash = crypto.createHash("sha256");
   for (const url of [...entries].sort()) {
     hash.update(url).update("\0");
     const clean = url.split("#")[0];
     let file = null;
     if (clean.startsWith("/_next/")) file = path.join(nextDir, clean.slice("/_next/".length));
+    else if (routeBodies[clean]) file = routeBodies[clean];
     else if (clean !== "/" && clean.startsWith("/")) file = path.join(webDir, "public", clean);
     if (file) {
       try {

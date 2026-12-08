@@ -81,10 +81,6 @@ export function useView(
   const targetRef = useRef({ z: 1, x: 0, y: 0 });
   const curRef = useRef({ z: 1, x: 0, y: 0 });
   const rafRef = useRef(0);
-  const workingRef = useRef(working);
-  useEffect(() => {
-    workingRef.current = working;
-  }, [working]);
 
   // Callback ref: attaches + measures without ever exposing the ref object.
   const attachBox = useCallback((el: HTMLDivElement | null) => {
@@ -129,7 +125,6 @@ export function useView(
 
   function step() {
     rafRef.current = 0;
-    if (workingRef.current) return;
     const t = targetRef.current;
     const c = curRef.current;
     const k = 0.24;

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <stdexcept>
 
 namespace vice {
 
@@ -10,6 +11,8 @@ int clamp_i(int i, int n) { return i < 0 ? 0 : i >= n ? n - 1 : i; }
 }  // namespace
 
 DescFields compute_descriptors(const std::vector<double>& d, int w, int h) {
+  if (w <= 0 || h <= 0 || d.size() < (size_t)w * h)
+    throw std::invalid_argument("descriptors: plane smaller than its geometry");
   DescFields f;
   f.w = w;
   f.h = h;

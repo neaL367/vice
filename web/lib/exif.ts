@@ -13,7 +13,9 @@ const isoByImage = new WeakMap<Uint8ClampedArray, ExifIso>();
 
 /** Attach the source's EXIF ISO to its decoded preview buffer. */
 export function registerIso(preview: Uint8ClampedArray, info: ExifIso | null): void {
-  if (info) isoByImage.set(preview, info);
+  // ISO 0 / negative is not a usable noise declaration; exposing it would show
+  // a toggle whose eps is always 0.
+  if (info && Number.isFinite(info.iso) && info.iso > 0) isoByImage.set(preview, info);
 }
 
 /** Look up the EXIF ISO attached to a decoded image, if any. */
@@ -113,7 +115,7 @@ export async function readIsoFromFile(file: File): Promise<ExifIso | null> {
         const id = head.subarray(i + 4, i + 10);
         if (id[0] === 0x45 && id[1] === 0x78 && id[2] === 0x69 && id[3] === 0x66) {
           const iso = parseExifIso(head.subarray(i + 10, i + 2 + len));
-          if (iso !== null) return { iso, eps: epsFromIso(iso) };
+          if (iso !== null && iso > 0) return { iso, eps: epsFromIso(iso) };
         }
       }
       i += 2 + len;
@@ -132,7 +134,7 @@ export async function readIsoFromFile(file: File): Promise<ExifIso | null> {
       const type = String.fromCharCode(head[off + 4], head[off + 5], head[off + 6], head[off + 7]);
       if (type === "eXIf") {
         const iso = parseExifIso(head.subarray(off + 8, off + 8 + len));
-        if (iso !== null) return { iso, eps: epsFromIso(iso) };
+        if (iso !== null && iso > 0) return { iso, eps: epsFromIso(iso) };
       }
       if (type === "IEND") break;
       off += 12 + len;

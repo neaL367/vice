@@ -22,8 +22,7 @@ node ../tools/wasm/parity.mjs # fails if the binary no longer matches core/src
 ## Check
 
 ```bash
-bun run lint                  # ESLint (includes the React hooks rules)
-bunx tsc --noEmit             # types
+bun run lint                  # ESLint + tsc --noEmit
 bun run build                 # production build + service-worker precache
 bun run e2e                   # e2e (build first); exits with a real status code
 bun run e2e --ui              # e2e in watch/UI mode
@@ -55,4 +54,6 @@ A stale `next start` from an earlier session can still serve old chunks.
 - `app/` — PWA shell, manifest, service-worker registration.
 - `features/studio/` — the workspace: job state machine, controls, viewport.
 - `lib/` — engine wrapper (WASM, tiling, memory model), PNG I/O, EXIF, verify.
+  16-bit PNG samples are treated as sRGB; embedded ICC/gAMA profiles are not
+  applied (canvas remains the colour-managed fallback for 8-bit sources).
 - `workers/vice.worker.ts` — message protocol; one WASM core per worker.

@@ -2,7 +2,6 @@
 
 import type { ExportFormat, Scale } from "./model";
 import { epsFromIso } from "../../lib/exif";
-import { EIGHT_X_MAX_SIDE } from "../../lib/engine";
 
 // One bottom dock: scale · dims · upscale · download · new image.
 // Dark card, hairline border, single primary action.
@@ -19,6 +18,7 @@ export function Controls({
   inDims,
   outDims,
   canUse8,
+  eightXLimit,
   isBurst,
   canRun,
   working,
@@ -45,6 +45,8 @@ export function Controls({
   inDims: string;
   outDims: string;
   canUse8: boolean;
+  /** Effective long-side cap for 8× at this sample depth (UI copy). */
+  eightXLimit: number;
   isBurst: boolean;
   canRun: boolean;
   working: boolean;
@@ -81,7 +83,7 @@ export function Controls({
                       ? "Burst fusion is 2× or 4× only"
                       : isBurst
                         ? "Burst fusion stops at 4×"
-                        : `8× needs an input ≤${EIGHT_X_MAX_SIDE}px on the long side`
+                        : `8× needs an input ≤${eightXLimit}px on the long side`
                     : undefined
                 }
                 aria-pressed={scale === s}
@@ -112,7 +114,7 @@ export function Controls({
           </button>
         )}
 
-        <p className="hidden items-center gap-1.5 font-mono text-[12px] text-[#a8a29e] tabular-nums sm:flex">
+        <p className="flex flex-wrap items-center justify-center gap-1.5 font-mono text-[12px] text-[#a8a29e] tabular-nums">
           <span>{inDims}</span>
           <span aria-hidden="true" className="text-[#3a3632]">→</span>
           <span className="font-medium text-[#f5f4f0]">{outDims}</span>
@@ -228,7 +230,7 @@ export function Controls({
   ) : (
     canUse8 || (
       <p className="text-center text-[11.5px] text-[#6f6c66]">
-        8× needs an input ≤{EIGHT_X_MAX_SIDE}px on the long side — pick 4× or a smaller image
+        8× needs an input ≤{eightXLimit}px on the long side — pick 4× or a smaller image
       </p>
     )
   )}

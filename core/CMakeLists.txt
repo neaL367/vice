@@ -36,6 +36,11 @@ option(VICE_AVX2 "Enable AVX2 for the native vice library (MSVC /arch:AVX2)" ON)
 # where unused parameters and narrowing conversions actually accumulate.
 if (MSVC)
   add_compile_options(/W4)
+  # The library target predates this block, so the directory property does not
+  # reach it; add the warning level to the target explicitly.
+  if (TARGET vice)
+    target_compile_options(vice PRIVATE /W4)
+  endif()
   # The CLIs use portable stdio (fopen) on purpose; MSVC's deprecation notice
   # is the only thing /W4 adds for them.
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
@@ -48,6 +53,9 @@ if (MSVC)
   endif()
 else()
   add_compile_options(-Wall -Wextra)
+  if (TARGET vice)
+    target_compile_options(vice PRIVATE -Wall -Wextra)
+  endif()
 endif()
 
 add_executable(vice_tests tests/test_all.cpp)

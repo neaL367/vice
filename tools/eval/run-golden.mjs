@@ -22,9 +22,13 @@ const UPDATE = process.argv.includes("--update");
 // WASM bootstrap (mirrors smoke.mjs pattern exactly)
 // ---------------------------------------------------------------------------
 const core = await createCore();
+const ABI = core._vice_abi_version();
+if (ABI !== 10) {
+  console.error(`WASM ABI mismatch: ${ABI} (want 10)`);
+  process.exit(1);
+}
 const malloc = core._malloc;
 const free = core._free;
-const HEAPU8 = core.HEAPU8;
 
 // ---------------------------------------------------------------------------
 // Image generators (grayscale, ch=1)
@@ -73,18 +77,29 @@ function makeCheckerboard(w, h) {
  */
 function upscale(input, w, h, ch, scale, progressive = false) {
   const pin = malloc(input.length);
-  HEAPU8.set(input, pin);
+  if (!pin) throw new Error("WASM OOM staging input");
+  // Read the heap view fresh: Emscripten reassigns core.HEAPU8 when a growing
+  // malloc extends memory, so a captured view goes stale after the first grow.
+  core.HEAPU8.set(input, pin);
   const outLen = w * scale * h * scale * ch;
   const pout = malloc(outLen);
+  if (!pout) {
+    free(pin);
+    throw new Error("WASM OOM allocating output");
+  }
 
   const exportName = progressive ? "_vice_upscale_progressive" : "_vice_upscale";
   const fn = core[exportName];
   if (typeof fn !== "function") throw new Error(`missing export ${exportName}`);
 
   const rc = fn(pin, w, h, ch, scale, pout);
-  if (rc !== 0) throw new Error(`${exportName} failed: rc=${rc}`);
+  if (rc !== 0) {
+    free(pin);
+    free(pout);
+    throw new Error(`${exportName} failed: rc=${rc}`);
+  }
 
-  const out = HEAPU8.slice(pout, pout + outLen);
+  const out = core.HEAPU8.slice(pout, pout + outLen);
   free(pin);
   free(pout);
   return out;

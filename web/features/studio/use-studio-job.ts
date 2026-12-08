@@ -10,7 +10,7 @@ import {
   type WorkerDone,
   type WorkerDone16,
 } from "./lanes";
-import { needsTiling, estimatePeakBytes, estimateBurstPeakBytes, WORKER_RECYCLE_BYTES } from "../../lib/engine";
+import { needsTiling, estimatePeakBytes, estimateBurstPeakBytes, WORKER_RECYCLE_BYTES, ioForChannels } from "../../lib/engine";
 import {
   lookupPreciseSource,
   readPrecisePng,
@@ -18,6 +18,7 @@ import {
   toDisplayRgba,
 } from "../../lib/precise";
 import { readIsoFromFile, registerIso } from "../../lib/exif";
+import { spawnViceWorker } from "../../lib/worker-factory";
 
 const deviceMemoryGB = (nav: Navigator | undefined): number =>
   nav ? ((nav as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) : 8;
@@ -33,8 +34,9 @@ const POOL_SIZE = (() => {
 
 function spawnOneWorker(): Worker {
   // Explicit module worker: the worker imports the engine layer, which uses
-  // dynamic import() to load the Emscripten glue at runtime.
-  return new Worker(new URL("../../workers/vice.worker.ts", import.meta.url), { type: "module" });
+  // dynamic import() to load the Emscripten glue at runtime. The factory also
+  // owns the cross-thread ABI-mismatch reload handshake.
+  return spawnViceWorker();
 }
 
 function createWorkerPool(): Worker[] {
@@ -104,13 +106,18 @@ export function useStudioJob() {
   }
 
   function openBurst(images: { image: StudioImage; name: string }[]) {
-    abandonIfWorking();
-    const first = images[0];    for (const { image } of images)
+    // Validate BEFORE abandoning the live run: abandonIfWorking() rejects the
+    // pending promise with "cancelled" (which upscale swallows) and never calls
+    // setJob, so a throw after it used to leave the UI stuck on "Working".
+    if (images.length === 0) throw new Error("No images to fuse.");
+    const first = images[0];
+    for (const { image } of images)
       if (image.w !== first.image.w || image.h !== first.image.h)
         throw new Error("Burst frames must share dimensions.");
     for (const { image } of images)
       if (lookupPreciseSource(image.data))
         throw new Error("16-bit sources can't join a burst yet.");
+    abandonIfWorking();
     startTransition(() => {
       setJob({
         kind: "ready",
@@ -144,9 +151,13 @@ export function useStudioJob() {
     // A 16-bit source rides the same job lifecycle; only the worker call and
     // the export change. Its samples are found by the preview's buffer identity.
     const precise = lookupPreciseSource(input.data);
+    // The 16-bit lane moves ch*2+4 bytes per pixel (samples in/out plus the
+    // RGBA preview); dispatch, lane count and worker recycling must use that
+    // shape, not the RGBA8 default, or the model both refuses jobs it could
+    // run and over-admits lanes for the ones it does.
+    const preciseIo = precise ? ioForChannels(precise.ch) : undefined;
     // Opt-in noise tolerance: 8-bit, whole-image, no burst, no 16-bit source.
     const noisyEps = !precise && !frames && opts?.eps && opts.eps > 0 ? opts.eps : 0;
-    ensurePool();
     const ctx: LaneContext = {
       workersRef,
       rejectRef,
@@ -158,10 +169,13 @@ export function useStudioJob() {
     };
 
     try {
+      // Inside the try: a worker spawn failure must become a job error, not an
+      // unhandled rejection that leaves the UI on "Working" forever.
+      ensurePool();
       let done: WorkerDone | WorkerDone16;
 
-      if (precise && scale !== 8 && needsTiling(input.w, input.h, scale)) {
-        done = await runTiled16(ctx, precise, input, scale, id);
+      if (precise && scale !== 8 && needsTiling(input.w, input.h, scale, preciseIo)) {
+        done = await runTiled16(ctx, precise, input, scale, id, preciseIo);
       } else if (scale !== 8 && !frames && !precise && needsTiling(input.w, input.h, scale)) {
         done = await runTiled8(ctx, input, scale, id, noisyEps);
       } else {
@@ -171,7 +185,7 @@ export function useStudioJob() {
         // would invalidate the next run's admission. One respawn is cheaper.
         const peak = frames
           ? estimateBurstPeakBytes(input.w, input.h, scale, frames.length)
-          : estimatePeakBytes(input.w, input.h, scale);
+          : estimatePeakBytes(input.w, input.h, scale, preciseIo);
         if (peak > WORKER_RECYCLE_BYTES) {
           const w0 = workersRef.current[0];
           if (w0) {
@@ -203,18 +217,23 @@ export function useStudioJob() {
       }
 
       startTransition(() => {
-        if (!mountedRef.current) return;
-        setJob({
-          kind: "done",
-          input,
-          name,
-          frames,
-          scale,
-          output,
-          residual: done.residual,
-          ms: done.ms,
-          precise: preciseResult,
-          noisyEps: noisyEps > 0 ? noisyEps : undefined,
+        // A functional updater re-checks the id when React APPLIES the update
+        // (the transition scope itself runs at scheduling time). This is what
+        // stops a queued done from overwriting an urgent reset/new-image.
+        setJob((j) => {
+          if (!mountedRef.current || idRef.current !== id) return j;
+          return {
+            kind: "done",
+            input,
+            name,
+            frames,
+            scale,
+            output,
+            residual: done.residual,
+            ms: done.ms,
+            precise: preciseResult,
+            noisyEps: noisyEps > 0 ? noisyEps : undefined,
+          };
         });
       });
     } catch (e: unknown) {
@@ -223,13 +242,15 @@ export function useStudioJob() {
       if (e instanceof Error && (e.message === "cancelled" || e.message === "unmounted")) return;
       if (idRef.current !== id) return;
       startTransition(() => {
-        if (!mountedRef.current) return;
-        setJob({
-          kind: "error",
-          input,
-          name,
-          frames,
-          message: e instanceof Error ? e.message : "We couldn't process this image.",
+        setJob((j) => {
+          if (!mountedRef.current || idRef.current !== id) return j;
+          return {
+            kind: "error",
+            input,
+            name,
+            frames,
+            message: e instanceof Error ? e.message : "We couldn't process this image.",
+          };
         });
       });
     }
@@ -271,7 +292,10 @@ export async function decodeFile(
   // 16-bit PNG: keep the samples. Canvas would round them to 8 bits here, which
   // is exactly the precision the 16-bit engine path exists to preserve.
   if (f.type === "image/png" || f.name.toLowerCase().endsWith(".png")) {
-    const precise = await readPrecisePng(f).catch(() => null);
+    // Only non-16-bit and by-design-unsupported PNGs fall back to the canvas
+    // path (readPrecisePng returns null). A real decode failure — including the
+    // 256 MiB refusal — must surface, not silently downgrade to 8-bit.
+    const precise = await readPrecisePng(f);
     if (precise) {
       const preview = toDisplayRgba(precise);
       registerPreciseSource(preview, precise);

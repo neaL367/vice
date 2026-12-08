@@ -37,7 +37,32 @@ function dims(file) {
   return { w, h };
 }
 
-const MAD_TO_SIGMA = 1 / 2.04; // calibrated: a 4-neighbour laplacian's MAD is 2.04 sigma
+const MAD_TO_SIGMA = 1 / 2.5;
+// Why 2.5, not the textbook 2.04 or 3.017: this estimator takes the median of
+// per-block medians over the QUIETEST decile, not the median over all samples.
+// The selection narrows the distribution (the analytic all-sample constant for
+// |4n0−n1−n2−n3−n4| is ~3.017σ), and the measured ratio on synthetic frames is
+// 2.5. With 2.04 the estimator over-read sigma by 22.5% (4.9 at true 4.0);
+// --selftest pins the corrected constant so that drift fails loudly.
+const TOOLS = ["ffmpeg", "ffprobe"];
+function hasTool(name) {
+  try {
+    execFileSync(name, ["-version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+function requireTools() {
+  const missing = TOOLS.filter((t) => !hasTool(t));
+  if (missing.length) {
+    console.error(
+      "calibrate-iso needs " + missing.join(" and ") + " on PATH (JPEG decode/probe). " +
+        "Install it, or run --selftest for the synthetic estimator check.",
+    );
+    process.exit(2);
+  }
+}
 
 function sigmaInFlatRegions(gray, w, h, block = 16) {
   const perBlock = [];
@@ -124,8 +149,11 @@ function pngFromGray(px, w, h) {
 
 function selftest() {
   console.log("selftest: estimator bias on synthetic frames at known sigma");
-  console.log("  sigma   measured(JPEG q=90)   measured(PNG)");
+  const withJpeg = TOOLS.every(hasTool);
+  console.log("  sigma   measured(JPEG q=90)   measured(lossless)");
+  if (!withJpeg) console.log("  (ffmpeg/ffprobe not found: JPEG column skipped, lossless still checked)");
   const W = 512, H = 512;
+  let failed = false;
   for (const sigma of [2, 4, 8, 16]) {
     const px = new Uint8Array(W * H);
     let st = 12345;
@@ -136,13 +164,28 @@ function selftest() {
       px[i] = Math.max(0, Math.min(255, Math.round(128 + sigma * r * Math.cos(th))));
       if (i + 1 < px.length) px[i + 1] = Math.max(0, Math.min(255, Math.round(128 + sigma * r * Math.sin(th))));
     }
-    const png = path.join(os.tmpdir(), "vice-calib-sel.png");
-    const jpg = path.join(os.tmpdir(), "vice-calib-sel.jpg");
-    fs.writeFileSync(png, pngFromGray(px, W, H));
-    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", png, "-q:v", "3", jpg]);
-    const a = sigmaInFlatRegions(decodeToRgb(png), W, H);
-    const b = sigmaInFlatRegions(decodeToRgb(jpg), W, H);
-    console.log("  " + String(sigma).padEnd(7) + a.toFixed(2).padStart(8) + "            " + b.toFixed(2).padStart(8));
+    // The lossless figure is the estimator on the generated samples themselves:
+    // no container round-trip, so it isolates the constant.
+    const lossless = sigmaInFlatRegions(px, W, H);
+    const within = Math.abs(lossless - sigma) <= Math.max(0.1, sigma * 0.1);
+    if (!within) failed = true;
+    let jpeg = null;
+    if (withJpeg) {
+      const png = path.join(os.tmpdir(), "vice-calib-sel.png");
+      const jpg = path.join(os.tmpdir(), "vice-calib-sel.jpg");
+      fs.writeFileSync(png, pngFromGray(px, W, H));
+      execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", png, "-q:v", "3", jpg]);
+      jpeg = sigmaInFlatRegions(decodeToRgb(jpg), W, H);
+    }
+    console.log(
+      "  " + String(sigma).padEnd(7) +
+      (jpeg === null ? "      (skipped)" : jpeg.toFixed(2).padStart(12)) +
+      "            " + lossless.toFixed(2).padStart(8) + (within ? "" : "  FAIL"),
+    );
+  }
+  if (failed) {
+    console.error("  FAIL lossless estimate drifted more than 10% from truth");
+    process.exit(1);
   }
 }
 
@@ -151,6 +194,7 @@ if (!arg || arg === "--selftest") {
   selftest();
   process.exit(0);
 }
+requireTools();
 const dir = path.resolve(arg);
 const files = fs.readdirSync(dir).filter((f) => /\.(jpe?g|png)$/i.test(f));
 if (files.length === 0) {

@@ -74,6 +74,10 @@ git add tools/eval/baselines.json
 git commit -m "chore: update golden baselines for <reason>"
 ```
 
+`photo-baselines.json` stores metrics, not corpus hashes: if a re-download
+replaces a Kodak file, the stored numbers stop being directly comparable. Treat
+a corpus change as a deliberate re-baseline (`--update`) and record why.
+
 ## Photo fidelity bench
 
 `run-golden.mjs` only proves the exact-sum constraint (every case is
@@ -119,8 +123,9 @@ is not buying quality.
 PSNR is measured on luma Y against the truth (fidelity, not consistency).
 *Edge* PSNR uses the top-decile gradient mask, fixed by the truth so runs stay
 comparable. *Ringing* is the mean overshoot beyond the truth's own 3×3 range in
-levels/pixel. Every case also re-checks the exact-sum contract and the forward
-residual, so a broken guarantee fails here too.
+levels/pixel. The gate fails a case on any of: PSNR drop >0.05 dB, edge-PSNR
+drop >0.05 dB, ringing growth >0.15, SSIM drop >0.002, a broken exact-sum
+contract, or a forward residual above 1e-9 (normal runs are ~1e-14).
 
 **Corpus.** 24 Kodak PNGs (~15 MB), gitignored under `tools/eval/data/photos/`:
 
@@ -150,9 +155,11 @@ node tools/eval/check-16bit.mjs
 
 Reconstructs a synthetic 16-bit image whose fine structure (amplitude 180/65535,
 i.e. 0.7 of an 8-bit level) is invisible after 8-bit rounding, then asserts
-three things: exact 16-bit block sums, a forward residual under 1e-5, and at
-least +1 dB over the 8-bit path. Current numbers: 62.29 dB vs 56.32 dB
-(+5.98), sums exact, residual 1.0e-14. It also checks the ABI version, so it
+exact 16-bit block sums, a forward residual under 1e-5, and at least +1 dB over
+the 8-bit path at 2× (the fine-structure claim; larger scales are gated on exact
+sums and residual). It runs scales 2, 3, 4 and 8 (the whole product surface).
+Current numbers at 2×: **63.34 dB** vs **55.38 dB** (+7.96); every scale keeps
+exact sums and a residual near 1e-14. It also checks the ABI version, so it
 fails loudly if the WASM and the JS layer drift apart.
 
 ## Noise gate
@@ -161,9 +168,10 @@ fails loudly if the WASM and the JS layer drift apart.
 bun tools/eval/check-noise.mjs
 ```
 
-Holds the three claims of the opt-in noise path: enabling it with ε=0 costs
-<0.10 dB on clean input, ε≈σ/2 gains >0.10 dB on σ=8 noisy input (currently
-+0.29), and the EXIF ISO reader plus ISO→ε mapping are sane. It also reports the
+Holds the claims of the opt-in noise path: the default entry still keeps exact
+block sums, enabling the mode with ε=0 changes clean input by <0.10 dB, ε≈σ/2
+gains >0.10 dB on σ=8 noisy input (currently +0.29), and the EXIF ISO reader
+(little- and big-endian) plus the ISO→ε mapping are sane. It also reports the
 deliberate downside — over-declaring ε on a clean image costs 0.19 dB — because
 that is the risk the UI has to communicate.
 
@@ -176,6 +184,9 @@ noise flatters the mode, and an early version of this gate passed on it alone
 while the shot-noise gain was +0.04 dB.
 
 Measured sweep at 2× over 10 corpus images, gain vs the exact-sum path:
+the table below is the earlier sweep that established the trend; the gate itself
+now runs **24 images** at the σ 3→10.5 regime and reports **+0.221 dB at eps 4**
+(+0.191 at eps 2), plus **+0.285 dB** on uniform σ 8.
 
 | shot sigma (dark → highlight) | best eps | gain |
 |---|---|---|
@@ -226,19 +237,18 @@ point it at a folder of ISO-tagged photos and it prints the per-file sigma
 estimate (MAD of a 4-neighbour laplacian over the quietest blocks, ignoring
 samples next to 8×8 JPEG boundaries) and the fitted k.
 
-`--selftest` quantifies the estimator's own bias on synthetic frames:
+`--selftest` quantifies the estimator's own bias on synthetic frames. The
+lossless column is measured on the generated samples themselves (no container
+round-trip), so it isolates the constant: after the `1/2.5` recalibration it
+reads **2.00 / 4.00 / 8.00 / 16.00** at true σ 2/4/8/16, and the script asserts
+within 10%. The JPEG column needs `ffmpeg`/`ffprobe`; without them it is skipped
+with a message (a real-file calibration exits 2 rather than raising a stack
+trace).
 
-| true sigma | measured (JPEG q90) | measured (lossless) |
-|---|---|---|
-| 2 | 2.45 | 0.00 |
-| 4 | 4.90 | 1.96 |
-| 8 | 9.80 | 7.84 |
-| 16 | 19.61 | 18.14 |
-
-Read that as: JPEG blocking still inflates readings by ~23% even after skipping
-boundary samples, and the quiet-block selection under-reads pure noise at low
-sigma (no texture to exclude). Real photos sit between those regimes, which is
-exactly why the constant needs real files rather than more synthetic work.
+Read that as: JPEG q90 suppresses noise at the source, so a real file's measured
+sigma is a lower bound on the capture's. The quiet-block selection also removes
+most texture, which is why the constant is fitted to the estimator rather than to
+the textbook 2.04 for all samples.
 
 ## Web 16-bit data path
 
@@ -262,10 +272,14 @@ encoder binary, so it is not part of this script.
 tools/eval/
 ├── run-golden.mjs        # Constraint regression runner (Infinity cases)
 ├── baselines.json        # Stored constraint baselines
-├── bench-photos.mjs      # Fidelity bench (PSNR / edge / ringing) on real photos
+├── bench-photos.mjs      # Fidelity bench (PSNR / edge / ringing / residual)
 ├── photo-baselines.json  # Per-case fidelity baselines
-├── check-16bit.mjs       # 16-bit engine gate (depth, exact sums, residual)
+├── check-16bit.mjs       # 16-bit engine gate (scales 2/3/4/8, sums, residual)
 ├── check-png16.mjs       # web 16-bit data path (codec ⇄ engine ⇄ codec)
+├── check-noise.mjs       # noise path: clean cost, uniform + shot gain, sums
+├── calibrate-iso.mjs     # ISO -> sigma estimator/selftest (needs ffmpeg)
+├── lib/images.mjs        # shared PNG reader + box downsample
+├── lib/metrics.mjs       # shared luma/PSNR helpers
 ├── data/photos/          # Kodak corpus (gitignored)
 └── README.md             # This file
 ```
@@ -276,4 +290,7 @@ tools/eval/
   `bench-photos.mjs` decodes PNG itself, no image library)
 - `web/public/wasm/core.js` + `core.wasm` (Vice WASM binary)
 - The Kodak corpus for `bench-photos.mjs` (see above; `run-golden.mjs` needs none)
+- `calibrate-iso.mjs` additionally needs `ffmpeg`/`ffprobe` on PATH for JPEG
+  decode/probe and for real-file calibration (its synthetic lossless selftest
+  runs without them)
 - No third-party npm packages

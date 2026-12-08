@@ -4,6 +4,7 @@
 #include <climits>
 #include <cstdio>
 #include <random>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 #include "vice.h"
@@ -44,8 +45,6 @@ int main() {
 
   // Bilinear never overshoots; lanczos3 does (ringing documented in TS too).
   {
-    std::vector<double> step(32, 0.0);
-    for (int i = 16; i < 32; i++) step[(size_t)i] = 255.0;
     // 8x4 step image, upscale 2x.
     std::vector<double> s(32, 0.0);
     for (int y = 0; y < 4; y++) for (int x = 0; x < 8; x++) s[(size_t)y * 8 + x] = x < 4 ? 0.0 : 255.0;
@@ -62,7 +61,8 @@ int main() {
   // Mirror totality at tiny sizes: the tap mirror must stay in range for every
   // kernel even when a dimension is 1 or 2 (the old fold returned -1 / n).
   // Constants are the invariant an OOB tap also happens to preserve, so this
-  // gate is paired with the ASAN build in CI rather than relied on alone.
+  // gate is not sufficient alone: configure VICE_ASAN=ON and run this binary
+  // (manual verification; no CI job builds the sanitizer variant).
   for (int tw : {1, 2, 3}) {
     for (int th : {1, 2, 3}) {
       std::vector<double> c((size_t)tw * th, 77.0);
@@ -316,6 +316,15 @@ int main() {
     std::vector<double> img(64 * 64);
     for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) img[(size_t)y * 64 + x] = (x * 7 + y * 13) % 251;
     CHECK(vice::shift_image(img, 64, 64, 0.0, 0.0) == img);
+    // A non-finite shift used to collapse the whole plane to src[0] (NaN
+    // defeats both clamps) and still look like a successful shift.
+    bool nan_rejected = false;
+    try {
+      (void)vice::shift_image(img, 64, 64, std::numeric_limits<double>::quiet_NaN(), 0.0);
+    } catch (const std::invalid_argument&) {
+      nan_rejected = true;
+    }
+    CHECK(nan_rejected);
     auto ish = vice::shift_image(img, 64, 64, 1.0, 0.0);
     bool permute_ok = true;
     for (int y = 0; y < 64 && permute_ok; y++)
@@ -357,14 +366,29 @@ int main() {
     auto bp = vice::reconstruct_burst({p0, p1}, 32, 32, 2, 4,
                                       vice::estimate_registration({p0, p1}, 32, 32, 2, 0.05));
     CHECK(bp.kept == std::vector<int>({0}));
-    // API smoke: 2-frame burst bytes + oracle shifts path.
-    std::vector<unsigned char> in0(8 * 8, 100), in1(8 * 8, 100);
+    // API smoke: 2-frame burst bytes + oracle shifts path. The frames carry
+    // real structure: shifting a constant field (the old fixture) makes a sign
+    // error, an x/y swap or a unit error invisible.
+    std::vector<unsigned char> in0(8 * 8), in1(8 * 8);
+    for (int y = 0; y < 8; y++)
+      for (int x = 0; x < 8; x++) {
+        in0[(size_t)y * 8 + x] = (unsigned char)((x * 31 + y * 17) % 256);
+        in1[(size_t)y * 8 + x] = in0[(size_t)y * 8 + (x > 0 ? x - 1 : 0)];  // shifted right by one
+      }
     const unsigned char* ins[2] = {in0.data(), in1.data()};
-    std::vector<unsigned char> bout(16 * 16, 0);
+    std::vector<unsigned char> bout(16 * 16 * 4, 0), boutZero(16 * 16 * 4, 0);
     CHECK(vice_upscale_burst(ins, 2, 8, 8, 1, 2, bout.data(), nullptr) == 0);
     CHECK(vice_last_residual() < 1e-5);
-    double osh[4] = {0.0, 0.0, 0.5, 0.0};
-    CHECK(vice_upscale_burst(ins, 2, 8, 8, 1, 2, bout.data(), osh) == 0);
+    double oshZero[4] = {0.0, 0.0, 0.0, 0.0};
+    double oshRight[4] = {0.0, 0.0, 1.0, 0.0};  // frame 1 is shifted +1 px in x
+    CHECK(vice_upscale_burst(ins, 2, 8, 8, 1, 2, boutZero.data(), oshZero) == 0);
+    CHECK(vice_upscale_burst(ins, 2, 8, 8, 1, 2, bout.data(), oshRight) == 0);
+    CHECK(bout != boutZero);
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    double oshNan[4] = {0.0, 0.0, nan, 0.0};
+    double oshInf[4] = {0.0, 0.0, 0.0, std::numeric_limits<double>::infinity()};
+    CHECK(vice_upscale_burst(ins, 2, 8, 8, 1, 2, bout.data(), oshNan) == -1);
+    CHECK(vice_upscale_burst(ins, 2, 8, 8, 1, 2, bout.data(), oshInf) == -1);
     CHECK(vice_upscale_burst(ins, 0, 8, 8, 1, 2, bout.data(), nullptr) == -1);
     CHECK(vice_upscale_burst(ins, 2, 8, 8, 1, 5, bout.data(), nullptr) == -1);
   }
@@ -615,15 +639,6 @@ int main() {
         d[i] = vice::srgb_to_linear(bytes[i] / 255.0) * 255.0;
       return d;
     };
-    auto lin_psnr = [](const std::vector<double>& a, const std::vector<double>& b) {
-      double se = 0.0;
-      for (size_t i = 0; i < a.size(); i++) {
-        double d = a[i] - b[i];
-        se += d * d;
-      }
-      if (se == 0.0) return 1e9;
-      return 10.0 * std::log10(65025.0 / (se / a.size()));
-    };
     // Guards.
     std::vector<unsigned char> bad(16 * 16 * 3, 100), badOut(32 * 32 * 3, 0);
     CHECK(vice::linear_upscale(nullptr, 16, 16, 3, 2, badOut.data(), 4) < 0.0);
@@ -679,7 +694,7 @@ int main() {
             if (sum != 4L * lr[((size_t)by * 16 + bx) * 3 + c]) exact = false;
           }
       CHECK(exact);
-      double pG = lin_psnr(to_linear(oGam), truth), pL = lin_psnr(to_linear(oLin), truth);
+      double pG = psnr(to_linear(oGam), truth), pL = psnr(to_linear(oLin), truth);
       std::printf("info: h9-%s linear-psnr gamma=%.2f linear=%.2f\n", zone ? "zoneplate" : "texture",
                   pG, pL);
       CHECK(pL >= pG - 0.05);
@@ -842,9 +857,10 @@ int main() {
     }
   }
 
-  // ABI v6: 16-bit path. A u16 image whose samples are k*257 must reproduce the
-  // 8-bit result scaled by k, bit for bit (the engine reconstructs in level
-  // units, so nothing is re-tuned); exact sums hold at 16-bit granularity.
+  // ABI v6: 16-bit path. A u16 image whose samples are k*257 reuses the same
+  // float reconstruction as the 8-bit path (nothing is re-tuned); the exact
+  // sums hold at 16-bit granularity (s²×257k), and per-sample values differ by
+  // at most one 8-bit level because the quantiser works on the finer grid.
   {
     const int w = 24, h = 16, s = 2;
     std::vector<unsigned char> in8((size_t)w * h * 3);
@@ -923,10 +939,37 @@ int main() {
     CHECK(worst == 0);
   }
 
+  // ABI v6 scales 3 and 4: documented and product-reachable (the studio offers
+  // them), but every fixed u16 case above used 2 or 8. Scale 3 is the
+  // single-stage 3x3 quantiser; scale 4 is the staged 2->4 path.
+  for (int s : {3, 4}) {
+    const int w = 20, h = 12, CH = 3, ow = w * s, oh = h * s;
+    std::vector<unsigned short> in((size_t)w * h * CH);
+    for (size_t i = 0; i < in.size(); i++) in[i] = (unsigned short)((i * 1237 + 555) % 65536);
+    std::vector<unsigned short> out16((size_t)ow * oh * CH), again(out16.size());
+    CHECK(vice_upscale_u16(in.data(), w, h, CH, s, out16.data()) == 0);
+    CHECK(vice_last_residual() < 1e-5);
+    long worst = 0;
+    for (int by = 0; by < h; by++)
+      for (int bx = 0; bx < w; bx++)
+        for (int c = 0; c < CH; c++) {
+          long sum = 0;
+          for (int dy = 0; dy < s; dy++)
+            for (int dx = 0; dx < s; dx++)
+              sum += out16[((size_t)(by * s + dy) * ow + bx * s + dx) * CH + c];
+          const long want = (long)s * s * in[((size_t)by * w + bx) * CH + c];
+          worst = std::max(worst, std::labs(sum - want));
+        }
+    CHECK(worst == 0);
+    CHECK(vice_upscale_u16(in.data(), w, h, CH, s, again.data()) == 0);
+    CHECK(again == out16);
+  }
+
   // ABI v7: tiled 16-bit reconstruction must stitch bit-exactly against a
-  // whole-image run when every tile carries the global clamp range.
-  {
-    const int w = 40, h = 24, CH = 3, s = 2, ow = w * s, oh = h * s;
+  // whole-image run when every tile carries the global clamp range. Scales 2
+  // and 4 cover the single-stage and staged ranged paths.
+  for (int s : {2, 4}) {
+    const int w = 40, h = 24, CH = 3, ow = w * s, oh = h * s;
     std::vector<unsigned short> in((size_t)w * h * CH);
     for (int y = 0; y < h; y++)
       for (int x = 0; x < w; x++)
@@ -1031,10 +1074,39 @@ int main() {
     CHECK(vice_upscale_noisy(in.data(), w, h, CH, s, again.data(),
                              std::numeric_limits<double>::infinity()) == -1);
 
-    // 16-bit sibling: same contract, sample units are 0..65535.
-    std::vector<unsigned short> in16((size_t)w * h, 30000), out16((size_t)ow * oh);
+    // Noise mode at 8x: staged 2->4->8 is product-reachable and was untested.
+    {
+      const int s8 = 8, ow8 = w * s8, oh8 = h * s8;
+      std::vector<unsigned char> out8((size_t)ow8 * oh8), again8(out8.size());
+      CHECK(vice_upscale_noisy(in.data(), w, h, CH, s8, out8.data(), 12.0) == 0);
+      // The noisy path deliberately leaves a residual (that is the waiver), so
+      // require a finite measurement, not the default path's 1e-5 bound.
+      CHECK(std::isfinite(vice_last_residual()) && vice_last_residual() >= 0.0);
+      CHECK(vice_upscale_noisy(in.data(), w, h, CH, s8, again8.data(), 12.0) == 0);
+      CHECK(again8 == out8);
+    }
+
+    // 16-bit sibling: same contract, sample units are 0..65535. Use a
+    // non-constant field and compare against the exact-sum entry: a wrong
+    // eps/257 or *257 gain is invisible on a uniform plane (the old test only
+    // asserted rc and residual).
+    std::vector<unsigned short> in16((size_t)w * h);
+    for (size_t i = 0; i < in16.size(); i++) in16[i] = (unsigned short)((i * 977 + 1234) % 65536);
+    std::vector<unsigned short> exact16((size_t)ow * oh), out16((size_t)ow * oh);
+    CHECK(vice_upscale_u16(in16.data(), w, h, CH, s, exact16.data()) == 0);
     CHECK(vice_upscale_noisy_u16(in16.data(), w, h, CH, s, out16.data(), 3000.0) == 0);
-    CHECK(vice_last_residual() >= 0.0);
+    CHECK(std::isfinite(vice_last_residual()) && vice_last_residual() >= 0.0);
+    CHECK(out16 != exact16);
+    long noisySumErr = 0;
+    for (int by = 0; by < h; by++)
+      for (int bx = 0; bx < w; bx++) {
+        long sum = 0;
+        for (int dy = 0; dy < s; dy++)
+          for (int dx = 0; dx < s; dx++)
+            sum += out16[(size_t)(by * s + dy) * ow + bx * s + dx];
+        noisySumErr = std::max(noisySumErr, std::labs(sum - (long)s * s * in16[(size_t)by * w + bx]));
+      }
+    CHECK(noisySumErr > 0);  // waiver holds here too
   }
 
   // ABI v9: signal-dependent threshold. eps(y) = k*sqrt(a*y+b) must be
@@ -1090,6 +1162,12 @@ int main() {
     CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, a.data(), 0.0, range, nan, 9.0, 0.5) == -1);
     CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, a.data(), 0.0, range, 0.4, nan, 0.5) == -1);
     CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, a.data(), 0.0, range, 0.4, 9.0, nan) == -1);
+    // Finite parameters can still overflow the derived threshold; that would
+    // zero the data term and return rc=0, so it must be rejected too. Only the
+    // shot branch reads a/b: the documented scalar form (k = 0) must still
+    // accept a large unused coefficient.
+    CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, a.data(), 0.0, range, 1.0e308, 0.0, 1.0) == -1);
+    CHECK(vice_upscale_ranged_noisy(in.data(), w, h, CH, s, a.data(), 1.0, range, 1.0e308, 0.0, 0.0) == 0);
   }
 
   // ABI v10: tiled noise tolerance must stitch exactly against a whole-image
@@ -1167,7 +1245,11 @@ int main() {
         badBurst = 0, badU16Range = 0;
     const int CASES = 30;
     for (int t = 0; t < CASES; t++) {
-      const int w = rnd(1, 16), h = rnd(1, 16);
+      // Mostly wide enough to split with a real halo (the old w,h <= 16 with
+      // halo 16 made every "tile" the whole image); every fifth case keeps a
+      // tiny width so the 1-pixel NaN regression stays covered.
+      const int tiny = (t % 5) == 0;
+      const int w = tiny ? rnd(1, 8) : rnd(70, 120), h = rnd(1, 24);
       const int ch = chs[rnd(0, 2)];
       const int s = 2 + rnd(0, 2);  // 2, 3, 4
       std::vector<unsigned char> in((size_t)w * h * ch);
@@ -1218,9 +1300,11 @@ int main() {
         std::vector<unsigned char> whole((size_t)ow * oh * ch);
         if (vice_upscale_ranged(in.data(), w, h, ch, s, whole.data(), range) != 0) {
           badTile++;
-        } else if (w > 1) {
-          const int x0 = rnd(1, w - 1), halo = 16;
-          const int px0 = std::max(0, x0 - halo), px1 = std::min(w, x0 + halo);
+          std::printf("info: fuzz tiled reject t=%d w=%d h=%d ch=%d s=%d\n", t, w, h, ch, s);
+        } else if (w > 2 * 16 + 2) {
+          // Production halo (HALO=16 in the studio); split strictly inside.
+          const int x0 = rnd(17, w - 17), halo = 16;
+          const int px0 = x0 - halo, px1 = x0 + halo;
           const int tw = px1 - px0, tow = tw * s;
           std::vector<unsigned char> tile((size_t)tw * h * ch);
           for (int y = 0; y < h; y++)
@@ -1238,7 +1322,11 @@ int main() {
                   if (tOut[((size_t)y * tow + x0 * s - px0 * s + x) * ch + c] !=
                       whole[((size_t)y * ow + x0 * s + x) * ch + c])
                     mism++;
-            if (mism != 0) badTile++;
+            if (mism != 0) {
+              badTile++;
+              std::printf("info: fuzz tiled mismatch t=%d w=%d h=%d ch=%d s=%d x0=%d mism=%ld\n",
+                          t, w, h, ch, s, x0, mism);
+            }
           }
         }
       }
@@ -1246,7 +1334,8 @@ int main() {
       // 16-bit: exact sums at 16-bit granularity, and the ranged entry with the
       // data's own range must equal the plain entry exactly.
       {
-        const int w16 = rnd(1, 8), h16 = rnd(1, 8), s16 = t % 2 ? 2 : 8;
+        const int w16 = rnd(1, 8), h16 = rnd(1, 8);
+        const int s16 = (t % 4 == 0) ? 2 : (t % 4 == 1) ? 3 : (t % 4 == 2) ? 4 : 8;
         std::vector<unsigned short> in16((size_t)w16 * h16 * ch);
         for (auto& v : in16) v = (unsigned short)rnd(0, 65535);
         const int o16w = w16 * s16, o16h = h16 * s16;
@@ -1282,13 +1371,14 @@ int main() {
         }
       }
 
-      // Burst: two frames of the same size succeed at 2x.
+      // Burst: two frames of the same size succeed at 2x and 4x.
       {
         std::vector<unsigned char> f1(in), f2(in);
         for (auto& v : f2) v = (unsigned char)(v ^ (unsigned char)rnd(0, 7));
         const unsigned char* ins[2] = {f1.data(), f2.data()};
-        std::vector<unsigned char> bout((size_t)w * 2 * h * 2 * ch);
-        if (vice_upscale_burst(ins, 2, w, h, ch, 2, bout.data(), nullptr) != 0) badBurst++;
+        const int bs = (t % 2) ? 4 : 2;
+        std::vector<unsigned char> bout((size_t)w * bs * h * bs * ch);
+        if (vice_upscale_burst(ins, 2, w, h, ch, bs, bout.data(), nullptr) != 0) badBurst++;
       }
     }
     std::printf("info: fuzz %d cases: sums8=%d sums16=%d finit=%d det=%d tile=%d noisy=%d "

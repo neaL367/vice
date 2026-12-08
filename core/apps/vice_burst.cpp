@@ -13,7 +13,9 @@ int main(int argc, char** argv) {
     return 2;
   }
   int s = 0;
-  if (!vice_cli::parse_scale(argv[2], /*allow8=*/false, s)) {
+  // parse_scale permits 3 for the upscale entry; burst fusion is 2 or 4 only.
+  // Reject before reading/allocating frames, not after.
+  if (!vice_cli::parse_int(argv[2], s) || (s != 2 && s != 4)) {
     std::fprintf(stderr, "bad scale (burst fusion is 2 or 4)\n");
     return 2;
   }

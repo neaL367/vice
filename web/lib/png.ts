@@ -1,9 +1,13 @@
 // Minimal, dependency-free PNG I/O for the 16-bit precision path.
 //
-// Only what the studio needs: non-interlaced 8/16-bit grayscale, RGB, gray+alpha
-// and RGBA input, and 16-bit RGB/RGBA output. Compression uses the platform's
-// DecompressionStream/CompressionStream ("deflate" is the zlib wrapper PNG
-// requires), so no inflate/deflate implementation ships in the bundle.
+// Only what the studio needs: non-interlaced 8/16-bit grayscale, RGB and RGBA
+// input (gray+alpha is refused by name), and 16-bit gray/RGB/RGBA output.
+// Compression uses the platform's DecompressionStream/CompressionStream
+// ("deflate" is the zlib wrapper PNG requires), so no inflate/deflate
+// implementation ships in the bundle.
+//
+// Samples are treated as sRGB: embedded iCCP/gAMA/sRGB/tRNS metadata is ignored,
+// so a 16-bit source in another colour space is not colour-converted.
 //
 // Why this exists: canvas getImageData is 8-bit RGBA only, so a 16-bit source
 // loses its low byte before it ever reaches the engine. This module carries the
@@ -33,7 +37,9 @@ function hasPngSignature(bytes: Uint8Array): boolean {
 }
 
 /** Cheap header read: lets callers route a file without decoding pixels. */
-export function peekPngHeader(bytes: Uint8Array): { w: number; h: number; bitDepth: number; colorType: number } | null {
+export function peekPngHeader(
+  bytes: Uint8Array,
+): { w: number; h: number; bitDepth: number; colorType: number; interlace: number } | null {
   if (!hasPngSignature(bytes) || bytes.length < 29) return null;
   let off = 8;
   while (off + 12 <= bytes.length) {
@@ -46,6 +52,7 @@ export function peekPngHeader(bytes: Uint8Array): { w: number; h: number; bitDep
         h: u32(bytes, off + 12),
         bitDepth: bytes[off + 16],
         colorType: bytes[off + 17],
+        interlace: bytes[off + 20],
       };
     }
     off += 12 + len;
@@ -117,17 +124,39 @@ export async function decodePng(input: ArrayBuffer | Uint8Array): Promise<PngIma
   const idat: Uint8Array[] = [];
   let off = 8;
   let interlace = 0;
+  let sawIHDR = false;
+  let sawIEND = false;
   while (off + 12 <= bytes.length) {
     const len = u32(bytes, off);
+    // PNG caps chunk length at 2^31−1. Reject before doing offset arithmetic
+    // with a value that could otherwise point past the buffer.
+    if (len > 0x7fffffff) throw new Error("Malformed PNG chunk length");
+    if (off + 12 + len > bytes.length) throw new Error("Truncated PNG chunk");
     const type = String.fromCharCode(bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]);
+    if (!sawIHDR && type !== "IHDR") throw new Error("PNG does not start with IHDR");
+    // CRC covers the type and payload. Silently accepting a corrupt chunk is
+    // how a decoder produces plausible-but-wrong pixels.
+    const storedCrc = u32(bytes, off + 8 + len);
+    const actualCrc = crc32(bytes.subarray(off + 4, off + 8 + len));
+    if (storedCrc !== actualCrc) throw new Error("PNG CRC mismatch in " + type);
     if (type === "IHDR") {
-      if (len < 13) throw new Error("Malformed PNG header");
+      if (sawIHDR) throw new Error("PNG has more than one IHDR");
+      if (len !== 13) throw new Error("Malformed PNG header");
+      sawIHDR = true;
+      if (bytes[off + 18] !== 0) throw new Error("Unsupported PNG compression method");
+      if (bytes[off + 19] !== 0) throw new Error("Unsupported PNG filter method");
       interlace = bytes[off + 20];
-    } else if (type === "IDAT") idat.push(bytes.subarray(off + 8, off + 8 + len));
-    else if (type === "IEND") break;
+    } else if (type === "IDAT") {
+      idat.push(bytes.subarray(off + 8, off + 8 + len));
+    } else if (type === "IEND") {
+      sawIEND = true;
+      break;
+    }
     off += 12 + len;
   }
+  if (!sawIHDR) throw new Error("Malformed PNG header");
   if (idat.length === 0) throw new Error("PNG has no image data");
+  if (!sawIEND) throw new Error("Truncated PNG: no IEND");
   if (interlace !== 0) throw new Error("Interlaced PNG is not supported");
 
   const merged = new Uint8Array(idat.reduce((n, c) => n + c.length, 0));
@@ -211,9 +240,14 @@ function chunk(type: string, data: Uint8Array): Uint8Array {
 
 /** 16-bit gray (ch=1), RGB (ch=3) or RGBA (ch=4) PNG. Rows use the Paeth filter. */
 export async function encodePng16(w: number, h: number, ch: PngChannels, data: Uint16Array): Promise<Uint8Array> {
-  if (data.length !== w * h * ch) throw new Error("encodePng16: sample count mismatch");
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0)
+    throw new Error("encodePng16: bad dimensions");
+  if (ch !== 1 && ch !== 3 && ch !== 4) throw new Error("encodePng16: bad channel count");
+  if (!Number.isSafeInteger(w * h * ch) || data.length !== w * h * ch)
+    throw new Error("encodePng16: sample count mismatch");
   const bpp = ch * 2;
   const stride = w * bpp;
+  if (!Number.isSafeInteger((stride + 1) * h)) throw new Error("encodePng16: dimensions overflow");
   const raw = new Uint8Array((stride + 1) * h);
   const prev = new Uint8Array(stride);
   const cur = new Uint8Array(stride);

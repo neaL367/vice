@@ -17,11 +17,20 @@ export interface PreciseSource {
   samples: Uint16Array;
 }
 
-/** Returns null when the file is not a 16-bit PNG (caller falls back to canvas). */
+/** Returns null when the file is not a 16-bit PNG or uses a shape the precise
+ *  path does not carry (gray+alpha, interlaced); the caller falls back to
+ *  canvas. A real decode failure (truncated/oversized/corrupt) propagates:
+ *  silently falling back would discard the low byte this path exists to keep. */
 export async function readPrecisePng(file: File): Promise<PreciseSource | null> {
   const head = new Uint8Array(await file.slice(0, 40).arrayBuffer());
   const hdr = peekPngHeader(head);
   if (!hdr || hdr.bitDepth !== 16) return null;
+  // 2-channel gray+alpha: the engine/exporter surface is 1/3/4 only. The
+  // canvas path handles it at 8 bits, which is the documented fallback.
+  if (hdr.colorType === 4) return null;
+  // Adam7 is only an encoder option; real files carry it. The decoder refuses
+  // it, so route it to the colour-managed canvas path like gray+alpha.
+  if (hdr.interlace !== 0) return null;
   const img = await decodePng(await file.arrayBuffer());
   if (img.bitDepth !== 16) return null;
   return { w: img.w, h: img.h, ch: img.ch, samples: img.data as Uint16Array };

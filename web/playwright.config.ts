@@ -17,7 +17,9 @@ const baseURL = `http://localhost:${PORT}`;
  */
 export default defineConfig({
   testDir: "./e2e",
-  timeout: 120000,
+  // Heavy tiled/burst cases need more than the per-assertion budget below; a
+  // 120s ceiling used to clamp a 180s visibility wait to dead code.
+  timeout: 240_000,
   forbidOnly: !!process.env.CI,
   retries: 0,
   outputDir: "test-results/",
@@ -27,7 +29,8 @@ export default defineConfig({
     // same engine the studio ships against. CI has no Chrome, so it falls back.
     channel: process.env.CI ? undefined : "chrome",
     launchOptions: { args: ["--no-sandbox"] },
-    trace: "retry-with-trace",
+    // retry-with-trace records nothing when retries are 0 (the local default).
+    trace: "retain-on-failure",
   },
   webServer: {
     // Wait on the URL, not the port: a bound socket is not a server that

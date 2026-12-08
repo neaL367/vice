@@ -29,10 +29,14 @@
 
 ## Pipeline
 
-- **Slab**: fixed output-image partition rendered by one worker; bytes independent of worker count.
-- **Band**: streaming row window inside one slab render (e.g. 64 rows).
-- **Halo**: extra input rows beyond owned window needed for kernel support + smooth passes.
-- **Raw vs proj**: eval legs — `raw` = Lanczos-only baseline, `proj` = after exact box projection.
+- **Tile**: fixed output partition (512 px source cells) with a halo, rendered by
+  one worker; tiles stitch bit-exactly against a whole-image run (scales 2/3/4).
+- **Lane**: one worker slot running a tile (or a whole-image job). The lane count
+  is bounded by the memory model, not by the CPU count alone.
+- **Halo**: extra input pixels beyond the owned tile needed for kernel support +
+  smooth passes.
+- **Baselines**: eval legs — the engine vs fixed kernels (Lanczos-3, bicubic,
+  Mitchell), each scored through the same exact-sum quantiser.
 
 ## Banned (never in this program)
 

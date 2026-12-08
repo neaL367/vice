@@ -11,7 +11,9 @@ namespace vice {
 // exact operator the loop optimizes.
 void box_downsample_into(const std::vector<double>& hr, int w, int h, int s,
                          std::vector<double>& out) {
-  if (s <= 0 || w % s != 0 || h % s != 0) throw std::invalid_argument("not divisible");
+  if (s <= 0 || w <= 0 || h <= 0 || w % s != 0 || h % s != 0)
+    throw std::invalid_argument("not divisible");
+  if (hr.size() < (size_t)w * h) throw std::invalid_argument("box_downsample: short plane");
   const int lw = w / s, lh = h / s;
   if (out.size() != (size_t)lw * lh) out.assign((size_t)lw * lh, 0.0);
   const double inv_s2 = 1.0 / static_cast<double>(s * s);
@@ -30,9 +32,20 @@ std::vector<double> box_downsample(const std::vector<double>& hr, int w, int h, 
   return out;
 }
 
+namespace {
+// The four box operators below share one geometry contract: the HR plane is
+// w×h, the LR plane is lw×lh, and w == lw·s, h == lh·s. Validating it here keeps
+// an internal arithmetic mistake from reading the neighbor row out of bounds.
+void require_box_geometry(size_t hr_size, size_t lr_size, int w, int h, int lw, int lh, int s) {
+  if (s <= 0 || lw <= 0 || lh <= 0 || w != lw * s || h != lh * s ||
+      hr_size < (size_t)w * h || lr_size < (size_t)lw * lh)
+    throw std::invalid_argument("box operator: plane geometry mismatch");
+}
+}  // namespace
+
 void compute_residual_lr(const std::vector<double>& hr, int w, int h, const std::vector<double>& lr,
                          int lw, int lh, int s, std::vector<double>& rlr) {
-  (void)h;
+  require_box_geometry(hr.size(), lr.size(), w, h, lw, lh, s);
   if (rlr.size() != (size_t)lw * lh) rlr.resize((size_t)lw * lh);
   if (s == 2) {
     constexpr double inv_s2 = 0.25;
@@ -66,7 +79,7 @@ void compute_residual_lr(const std::vector<double>& hr, int w, int h, const std:
 
 double forward_residual(const std::vector<double>& hr, int w, int h, const std::vector<double>& lr,
                         int lw, int lh, int s) {
-  (void)h;
+  require_box_geometry(hr.size(), lr.size(), w, h, lw, lh, s);
   if (s == 2) {
     constexpr double inv_s2 = 0.25;
     double se = 0.0;
@@ -104,7 +117,7 @@ double forward_residual(const std::vector<double>& hr, int w, int h, const std::
 
 void project_box_inplace(std::vector<double>& hr, int w, int h,
                          const std::vector<double>& lr, int lw, int lh, int s) {
-  (void)h;
+  require_box_geometry(hr.size(), lr.size(), w, h, lw, lh, s);
   if (s == 2) {
     constexpr double inv_s2 = 0.25;
     for (int y = 0; y < lh; y++) {

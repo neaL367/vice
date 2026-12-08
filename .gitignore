@@ -37,6 +37,7 @@ Vice_ Consistent Super-Resolution Upscaler, Implementation Guide.md
 
 # Local-only: agent skills, scratch work, docs, research (never push)
 .agents/
+.claude/
 .scratch/
 docs/
 research/

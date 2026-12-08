@@ -90,6 +90,20 @@ if (!hdr || hdr.bitDepth !== 16 || hdr.colorType !== 2) {
   console.error("FAIL header: " + JSON.stringify(hdr));
   process.exit(1);
 }
+// Corrupt one IDAT data byte: the chunk CRC must catch it instead of decoding
+// plausible-but-wrong pixels.
+let crcCaught = false;
+{
+  const bad = Uint8Array.from(png);
+  const idat = Buffer.from(bad).indexOf("IDAT");
+  if (idat < 0) throw new Error("encoded PNG has no IDAT");
+  bad[idat + 4] ^= 0x01;
+  try {
+    await decodePng(bad);
+  } catch (e) {
+    crcCaught = /CRC/i.test(String(e.message));
+  }
+}
 const decoded = await decodePng(png);
 let decodeMismatch = 0;
 for (let i = 0; i < samples.length; i++) if (decoded.data[i] !== samples[i]) decodeMismatch++;
@@ -120,6 +134,7 @@ for (let i = 0; i < out.length; i++) if (roundTrip.data[i] !== out[i]) exportMis
 const preview = toDisplayRgba({ samples: out, w: ow, h: oh, ch: 3 });
 
 const checks = [
+  ["corrupt IDAT is rejected by CRC", crcCaught],
   ["decode round trip", decodeMismatch === 0],
   ["engine rc", rc === 0],
   ["exact 16-bit block sums", sumErr === 0],

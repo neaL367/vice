@@ -10,7 +10,7 @@
 // here leaves use-studio-job.ts to own job state and the worker lifecycle.
 
 import type { Scale, StudioImage } from "./model";
-import { HALO, maxTilingLanes, TILE } from "../../lib/engine";
+import { HALO, maxTilingLanes, PEAK_CAP_BYTES, TILE, type IoShape } from "../../lib/engine";
 import type { PreciseSource } from "../../lib/precise";
 import {
   channelRanges8,
@@ -52,6 +52,8 @@ export interface LaneContext {
 
 interface TileJob8 {
   tileId: number;
+  scale: Exclude<Scale, 8>;
+  bytesPerPixel: 4;
   pw: number;
   ph: number;
   vx0: number;
@@ -91,7 +93,7 @@ export async function runTiled8(
       const py1 = Math.min(h, vy1 + HALO);
       const pw = px1 - px0;
       const ph = py1 - py0;
-      jobs.push({ tileId: tileId++, pw, ph, vx0, vy0, vx1, vy1, px0, py0 });
+      jobs.push({ tileId: tileId++, scale, bytesPerPixel: 4, pw, ph, vx0, vy0, vx1, vy1, px0, py0 });
     }
   }
 
@@ -103,10 +105,18 @@ export async function runTiled8(
     // Bound by the memory model first, then by the pool: tiles are concurrent,
     // so an unbounded lane count multiplies the per-tile peak by core count.
     lanes: Math.min(ctx.workersRef.current.length, maxTilingLanes(scale)),
-    workerAt: (lane) => ctx.workersRef.current[lane],
+    workerAt: (lane) => ctx.workersRef.current[lane % ctx.workersRef.current.length],
     replaceWorker: (_lane, dead) => {
-      const fresh = ctx.spawnWorker();
       const idx = ctx.workersRef.current.indexOf(dead);
+      let fresh: Worker;
+      try {
+        fresh = ctx.spawnWorker();
+      } catch (e) {
+        // Drop the dead slot so a later run cannot post into it, then let the
+        // scheduler fail the run (a replacement that cannot be created is fatal).
+        if (idx >= 0) ctx.workersRef.current.splice(idx, 1);
+        throw e;
+      }
       if (idx >= 0) ctx.workersRef.current[idx] = fresh;
       return fresh;
     },
@@ -157,13 +167,20 @@ export async function runTiled8(
       residual = Math.max(residual, reply.residual);
     },
   });
-  await run.run();
-  ctx.rejectRef.current = null;
+  try {
+    await run.run();
+  } finally {
+    // On failure the TileRun's reject closure (and through it `out`) would
+    // otherwise stay reachable from the hook for the rest of the tab.
+    ctx.rejectRef.current = null;
+  }
   return { type: "done", id, data: out as Uint8ClampedArray<ArrayBuffer>, w: ow, h: oh, residual, ms: performance.now() - t0 };
 }
 
 export interface TileJob16 {
   tileId: number;
+  scale: Exclude<Scale, 8>;
+  bytesPerPixel: 1 | 3 | 4;
   pw: number;
   ph: number;
   vx0: number;
@@ -182,6 +199,7 @@ export async function runTiled16(
   input: StudioImage,
   scale: Exclude<Scale, 8>,
   id: number,
+  io?: IoShape,
 ): Promise<WorkerDone16> {
   const t0 = performance.now();
   const w = input.w;
@@ -205,7 +223,7 @@ export async function runTiled16(
       const py1 = Math.min(h, vy1 + HALO);
       const pw = px1 - px0;
       const ph = py1 - py0;
-      jobs.push({ tileId: tileId++, pw, ph, vx0, vy0, vx1, vy1, px0, py0, ranges });
+      jobs.push({ tileId: tileId++, scale, bytesPerPixel: ch, pw, ph, vx0, vy0, vx1, vy1, px0, py0, ranges });
     }
   }
 
@@ -216,11 +234,18 @@ export async function runTiled16(
     jobs,
     // Bound by the memory model first, then by the pool: tiles are concurrent,
     // so an unbounded lane count multiplies the per-tile peak by core count.
-    lanes: Math.min(ctx.workersRef.current.length, maxTilingLanes(scale)),
+    // The 16-bit lane charges its own I/O shape (samples + RGBA preview).
+    lanes: Math.min(ctx.workersRef.current.length, maxTilingLanes(scale, PEAK_CAP_BYTES, io)),
     workerAt: (lane) => ctx.workersRef.current[lane % ctx.workersRef.current.length],
     replaceWorker: (_lane, dead) => {
-      const fresh = ctx.spawnWorker();
       const idx = ctx.workersRef.current.indexOf(dead);
+      let fresh: Worker;
+      try {
+        fresh = ctx.spawnWorker();
+      } catch (e) {
+        if (idx >= 0) ctx.workersRef.current.splice(idx, 1);
+        throw e;
+      }
       if (idx >= 0) ctx.workersRef.current[idx] = fresh;
       return fresh;
     },
@@ -272,8 +297,11 @@ export async function runTiled16(
       residual = Math.max(residual, reply.residual);
     },
   });
-  await run.run();
-  ctx.rejectRef.current = null;
+  try {
+    await run.run();
+  } finally {
+    ctx.rejectRef.current = null;
+  }
   return {
     type: "done16",
     id,
@@ -298,48 +326,71 @@ export async function runSingle(
   const worker = ctx.workersRef.current[0];
   return new Promise((resolve, reject) => {
     let settled = false;
+    /** Replace a worker that errored or wedged, so the pool cannot reuse it. */
+    const replaceWorker = () => {
+      const idx = ctx.workersRef.current.indexOf(worker);
+      let fresh: Worker | null = null;
+      try {
+        fresh = ctx.spawnWorker();
+      } catch {
+        // No replacement available: drop the dead slot and let the caller fail
+        // the job. Never throw out of a timer/error callback before fail().
+      }
+      if (idx >= 0) {
+        if (fresh) ctx.workersRef.current[idx] = fresh;
+        else ctx.workersRef.current.splice(idx, 1);
+      }
+      worker.terminate();
+    };
     const cleanup = () => {
       worker.removeEventListener("message", onMsg);
       worker.removeEventListener("error", onErr);
       clearTimeout(timer);
       // Only clear the slot if it is still this run's: a cancelled run's timer
       // fires later and used to null out the NEXT run's reject function.
-      if (ctx.rejectRef.current === reject) ctx.rejectRef.current = null;
+      if (ctx.rejectRef.current === fail) ctx.rejectRef.current = null;
+    };
+    /** Settle from outside (cancel/unmount) or from a failure, with cleanup. */
+    const fail = (e: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(e);
+    };
+    const succeed = (v: WorkerDone | WorkerDone16) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(v);
     };
     const onMsg = (ev: MessageEvent) => {
       if (settled) return;
       const reply = asSingleReply(ev.data, id);
       if (!reply) return;
-      settled = true;
-      cleanup();
-      if (reply.type === "error") reject(new Error(reply.message));
-      else resolve(reply as WorkerDone | WorkerDone16);
+      if (reply.type === "error") fail(new Error(reply.message));
+      else succeed(reply as WorkerDone | WorkerDone16);
     };
     const onErr = (ev: ErrorEvent) => {
       if (settled) return;
-      settled = true;
-      cleanup();
-      // A worker that errored is not safe to reuse: repair its pool slot so
-      // every later whole-image job does not inherit a wedged instance.
-      const idx = ctx.workersRef.current.indexOf(worker);
-      if (idx >= 0) ctx.workersRef.current[idx] = ctx.spawnWorker();
-      worker.terminate();
-      reject(new Error(ev.message || "Worker error during upscale"));
+      replaceWorker();
+      fail(new Error(ev.message || "Worker error during upscale"));
     };
     worker.addEventListener("message", onMsg);
     worker.addEventListener("error", onErr);
-    ctx.rejectRef.current = reject;
+    // cancel()/unmount call this: it must also run cleanup, or the timer and
+    // the closures it captures outlive the job.
+    ctx.rejectRef.current = fail;
     // No partial progress flows from this path, so a wedged worker is otherwise
     // indistinguishable from a long legitimate run. Budget by output size and
-    // (for bursts) per-frame fusion work; expiry rejects instead of hanging.
+    // (for bursts) per-frame fusion work; expiry replaces the worker and
+    // rejects, instead of leaving a wedged instance at the head of the pool.
     const inPixels = input.w * input.h;
     const outPixels = inPixels * scale * scale;
     const budgetMs = 30_000 + ((outPixels + 2 * inPixels * (frames?.length ?? 1)) / 1000) * 12;
     const timer = setTimeout(() => {
       if (settled) return;
-      settled = true;
-      cleanup();
-      reject(new Error("This run exceeded its compute budget — try a smaller output or fewer burst frames."));
+      replaceWorker();
+      fail(new Error("This run exceeded its compute budget — try a smaller output or fewer burst frames."));
     }, budgetMs);
 
     if (frames && frames.length > 1) {

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { encodePng16 } from "../lib/png";
+import { ioForChannels, needsTiling } from "../lib/engine";
 
 // 16-bit precision path, end to end and through the real UI: a 16-bit PNG is
 // decoded at full depth, reconstructed with the 16-bit engine entry, badged,
@@ -49,41 +50,43 @@ test("16-bit PNG keeps its depth through the studio", async ({ page }) => {
 
   expect(errors).toEqual([]);
 });
-// A 16-bit source wider than one tile takes the ranged 16-bit lane, which is a
+// A 16-bit source large enough to tile takes the ranged 16-bit lane, which is a
 // different code path from the whole-image one: tiles carry the global clamp
-// range so they stitch bit-exactly against a whole-image run. Nothing else in
-// the suite reaches it (the fixture above is 96x64, below TILE), so this is the
-// only end-to-end guard on that lane.
+// range so they stitch bit-exactly against a whole-image run. 600x48 (the old
+// fixture) does NOT need tiling — whole-image is cheaper there — so the test
+// silently exercised runSingle. This geometry is asserted against the same
+// needsTiling() the studio dispatches with.
 test("16-bit source wider than a tile reconstructs through the tiled lane", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
 
-  // > TILE (512) on the long side to force tiling; short on the other axis so
-  // the test stays cheap.
-  const w = 600;
-  const h = 48;
+  // 1600² makes the tiled peak (8 lanes × one padded tile) cheaper than the
+  // whole-image estimate at 2x, which is exactly what dispatch checks.
+  const w = 1600;
+  const h = 1600;
   const ch = 3 as const;
+  expect(needsTiling(w, h, 2, ioForChannels(ch))).toBe(true);
   const samples = new Uint16Array(w * h * ch);
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++)
       for (let c = 0; c < ch; c++) {
-        // Structure that straddles the tile seam at x = 512, plus detail below
+        // Structure that straddles tile seams (x = 512/1024), plus detail below
         // one 8-bit level so a silent drop to 8 bits would change the result.
         const base = (x / (w - 1)) * 65535;
         const fine = 220 * Math.sin((x - 512) * 0.9 + c) * Math.cos(y * 0.4);
         samples[(y * w + x) * ch + c] = Math.max(0, Math.min(65535, Math.round(base + fine)));
       }
-  const fixture = path.join(os.tmpdir(), "vice-16bit-tiled.png");
+  const fixture = path.join(os.tmpdir(), "vice-16bit-tiled-1600.png");
   fs.writeFileSync(fixture, await encodePng16(w, h, ch, samples));
 
   await page.goto("/");
   await page.locator('input[type="file"]').first().setInputFiles(fixture);
 
-  // Tiled runs report per-tile progress, so the bar proves the tiled lane ran
-  // rather than the whole-image one.
+  // Tiled runs report per-tile progress; the whole-image lane shows an elapsed
+  // timer instead. Seeing the bar proves this lane was actually entered.
   await page.getByRole("button", { name: "Upscale" }).click();
-  await expect(page.getByText("16-bit", { exact: true })).toBeVisible({ timeout: 120_000 });
-  await expect(page.getByText(/16-bit at 2×|16-bit/).first()).toBeVisible();
+  await expect(page.getByRole("progressbar")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("16-bit", { exact: true })).toBeVisible({ timeout: 200_000 });
 
   const dims = await page.evaluate(() => {
     const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement | null;
@@ -98,17 +101,16 @@ test("16-bit source wider than a tile reconstructs through the tiled lane", asyn
 
   expect(errors).toEqual([]);
 });
-// 16-bit grayscale has its own path: the ranged (tiled) 16-bit entry takes
-// RGB/RGBA only, so a gray source must stay whole-image even when it is wider
-// than a tile, and must still keep full sample depth. Nothing covered it.
-test("16-bit grayscale stays whole-image and keeps its depth", async ({ page }) => {
+// 16-bit grayscale keeps full sample depth, and at this geometry it also takes
+// the tiled lane: the ranged 16-bit entry supports ch = 1 | 3 | 4.
+test("16-bit grayscale tiles and keeps its depth", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
 
-  // Wider than TILE (512) on purpose: the tiled branch is skipped for ch=1.
-  const w = 600;
-  const h = 40;
+  const w = 1600;
+  const h = 1600;
   const ch = 1 as const;
+  expect(needsTiling(w, h, 2, ioForChannels(ch))).toBe(true);
   const samples = new Uint16Array(w * h);
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
@@ -116,13 +118,14 @@ test("16-bit grayscale stays whole-image and keeps its depth", async ({ page }) 
       const fine = 200 * Math.sin(x * 0.8) * Math.cos(y * 0.5);
       samples[y * w + x] = Math.max(0, Math.min(65535, Math.round(base + fine)));
     }
-  const fixture = path.join(os.tmpdir(), "vice-16bit-gray.png");
+  const fixture = path.join(os.tmpdir(), "vice-16bit-gray-1600.png");
   fs.writeFileSync(fixture, await encodePng16(w, h, ch, samples));
 
   await page.goto("/");
   await page.locator('input[type="file"]').first().setInputFiles(fixture);
   await page.getByRole("button", { name: "Upscale" }).click();
-  await expect(page.getByText("16-bit", { exact: true })).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByRole("progressbar")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("16-bit", { exact: true })).toBeVisible({ timeout: 200_000 });
 
   const dims = await page.evaluate(() => {
     const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement | null;

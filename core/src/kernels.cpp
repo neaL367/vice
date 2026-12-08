@@ -1,4 +1,5 @@
 #include "kernels.h"
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -85,51 +86,40 @@ UpsamplePlan make_upsample_plan(int w, int h, int s, Kernel k) {
   plan.ow = ow;
   plan.oh = oh;
 
-  plan.h_spans.resize(ow);
-  for (int ox = 0; ox < ow; ox++) {
-    const double c = (ox + 0.5) / s - 0.5;
-    double wsum = 0.0;
-    const int min_ix = (int)std::floor(c - r) + 1;
-    const int max_ix = (int)std::ceil(c + r) - 1;
-    for (int ix = min_ix; ix <= max_ix; ix++) {
-      const double wt = kernel_weight(k, c - ix);
-      if (wt != 0.0) wsum += wt;
-    }
-    auto& span = plan.h_spans[ox];
-    span.count = 0;
-    if (wsum != 0.0) {
-      for (int ix = min_ix; ix <= max_ix; ix++) {
-        const double wt = kernel_weight(k, c - ix);
+  // Translation-invariant sample geometry: c = base + frac, where base = o/s
+  // and frac depends only on o mod s. Distances c − ix are evaluated as
+  // frac − off (off = ix − base), so shifting the plane origin by an integer LR
+  // pixel leaves the rounded weights unchanged. Computing (o + 0.5)/s − 0.5
+  // and subtracting ix was origin-dependent at the ulp level for scale 3
+  // (division by 3 is inexact), which made tiled 3× output differ from a
+  // whole-image run by one level even with a full halo. Scales 2/4 divide
+  // exactly, so their taps are bit-identical to the old expression.
+  auto build_spans = [&](int n, int on, std::vector<FilterSpan>& spans) {
+    spans.resize(on);
+    for (int o = 0; o < on; o++) {
+      const int base = o / s;
+      const double frac = ((o - base * s) + 0.5) / s - 0.5;
+      const int min_off = static_cast<int>(std::floor(frac - r)) + 1;
+      const int max_off = static_cast<int>(std::ceil(frac + r)) - 1;
+      double wsum = 0.0;
+      for (int off = min_off; off <= max_off; off++) {
+        const double wt = kernel_weight(k, frac - off);
+        if (wt != 0.0) wsum += wt;
+      }
+      auto& span = spans[o];
+      span.count = 0;
+      if (wsum == 0.0) continue;
+      for (int off = min_off; off <= max_off; off++) {
+        const double wt = kernel_weight(k, frac - off);
         if (wt == 0.0) continue;
         if (span.count >= kMaxFilterTaps)
           throw std::overflow_error("kernel support exceeds FilterSpan capacity");
-        span.taps[span.count++] = {edge_idx(ix, w), wt / wsum};
+        span.taps[span.count++] = {edge_idx(base + off, n), wt / wsum};
       }
     }
-  }
-
-  plan.v_spans.resize(oh);
-  for (int oy = 0; oy < oh; oy++) {
-    const double c = (oy + 0.5) / s - 0.5;
-    double wsum = 0.0;
-    const int min_iy = (int)std::floor(c - r) + 1;
-    const int max_iy = (int)std::ceil(c + r) - 1;
-    for (int iy = min_iy; iy <= max_iy; iy++) {
-      const double wt = kernel_weight(k, c - iy);
-      if (wt != 0.0) wsum += wt;
-    }
-    auto& span = plan.v_spans[oy];
-    span.count = 0;
-    if (wsum != 0.0) {
-      for (int iy = min_iy; iy <= max_iy; iy++) {
-        const double wt = kernel_weight(k, c - iy);
-        if (wt == 0.0) continue;
-        if (span.count >= kMaxFilterTaps)
-          throw std::overflow_error("kernel support exceeds FilterSpan capacity");
-        span.taps[span.count++] = {edge_idx(iy, h), wt / wsum};
-      }
-    }
-  }
+  };
+  build_spans(w, ow, plan.h_spans);
+  build_spans(h, oh, plan.v_spans);
   return plan;
 }
 
@@ -176,6 +166,12 @@ std::vector<double> upsample(const std::vector<double>& src, int w, int h, int s
 
 void shift_image(const std::vector<double>& src, int w, int h, double dx, double dy,
                  std::vector<double>& out) {
+  // NaN defeats both clamps (std::max(0, NaN) is 0), which used to collapse the
+  // whole plane to src[0] and look like a successful shift.
+  if (!std::isfinite(dx) || !std::isfinite(dy))
+    throw std::invalid_argument("shift_image: non-finite shift");
+  if (w <= 0 || h <= 0 || src.size() < static_cast<size_t>(w) * h)
+    throw std::invalid_argument("shift_image: plane smaller than its geometry");
   if (out.size() != static_cast<size_t>(w) * h) out.resize(static_cast<size_t>(w) * h);
   for (int y = 0; y < h; y++) {
     for (int x = 0; x < w; x++) {

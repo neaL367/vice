@@ -82,12 +82,21 @@ export function asSingleReply(msg: unknown, id: number): SingleDone | WorkerErro
     return typeof m.message === "string" ? { type: "error", id, message: m.message } : null;
   }
   if (m.type !== "done" && m.type !== "done16") return null;
-  const data = m.type === "done16" ? m.data : m.data;
-  if (!(data instanceof Uint8ClampedArray) && !(data instanceof Uint16Array)) return null;
-  if (!int(m.w) || !int(m.h) || !num(m.residual) || !num(m.ms) || m.w === 0 || m.h === 0) return null;
-  const ch = m.type === "done16"
-    ? data.length / (m.w * m.h)
-    : data.length / (m.w * m.h);
-  if (!Number.isSafeInteger(ch) || ch < 1 || ch > 4) return null;
-  return { type: m.type, id, data, w: m.w, h: m.h, residual: m.residual, ms: m.ms } as SingleDone;
+  // The tag determines the payload type: done16 carries full-depth samples,
+  // done carries RGBA8 bytes. Accepting the other constructor let a tag drift
+  // one level deeper than the validator (a Uint16Array rendered as bytes).
+  const data = m.data;
+  if (m.type === "done16") {
+    if (!(data instanceof Uint16Array)) return null;
+  } else if (!(data instanceof Uint8ClampedArray)) {
+    return null;
+  }
+  if (!int(m.w) || !int(m.h) || !num(m.residual) || !num(m.ms) || m.w === 0 || m.h === 0)
+    return null;
+  if (!Number.isSafeInteger(m.w * m.h)) return null;
+  const ch = data.length / (m.w * m.h);
+  if (!Number.isSafeInteger(ch)) return null;
+  // The 8-bit worker always returns RGBA; the 16-bit lane preserves 1/3/4.
+  if (m.type === "done" ? ch !== 4 : ch !== 1 && ch !== 3 && ch !== 4) return null;
+  return { type: m.type, id, data, w: m.w, h: m.h, residual: m.residual, ms: m.ms };
 }

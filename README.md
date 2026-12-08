@@ -16,8 +16,11 @@ every guarantee is enforced in code:
   pixel-for-pixel.
 - **Residual guarantee.** The loop projects against the observation every pass;
   final forward residuals sit at ~1e-14.
-- **Determinism.** Same bytes in, same bytes out — across runs, languages
-  (TypeScript reference ≡ C++ core), and platforms (native ≡ WASM).
+- **Determinism.** Same bytes in, same bytes out across runs within each build.
+  Cross-language parity is held to the documented envelopes, not byte identity:
+  the TypeScript reference vs the C++ core stays within ≤2 levels at ringing
+  zones, and native vs WASM within ≤1 level / ≥55 dB PSNR
+  (`tools/wasm/parity.mjs`); compilers reassociate float sums.
 - **Falsification discipline.** 20 hypotheses were killed in the open
   (linear-light, adaptive policies, tapered projection, multi-scale pyramid…)
   before the survivors shipped. What remains earned its place by measurement.
@@ -36,8 +39,9 @@ box projection) → integer-exact block quantization.
   exact since 65535 = 255×257), so no constant is re-tuned and an 8-bit image
   promoted to 16-bit reproduces the 8-bit result to within the finer rounding
   grid. Structure narrower than one 8-bit level survives end to end: on a 16-bit
-  synthetic carrying 0.7-level detail the 16-bit path measures **62.29 dB**
-  against **56.32 dB** for the 8-bit path (`node tools/eval/check-16bit.mjs`).
+  synthetic carrying 0.7-level detail the 16-bit path measures **63.34 dB**
+  against **55.38 dB** for the 8-bit path (`node tools/eval/check-16bit.mjs`,
+  which now covers scales 2/3/4/8).
   The studio takes 16-bit PNGs directly: samples are decoded at full depth
   (canvas would round them), the result is badged **16-bit** and downloads as a
   16-bit PNG. WebP/JPEG export stays 8-bit — neither format has a 16-bit form.
@@ -59,10 +63,13 @@ box projection) → integer-exact block quantization.
   `vice_upscale_noisy` relaxes the data term to |DHx−y| ≤ ε instead, and the
   studio arms it from **EXIF ISO** (never from pixel statistics — a clean texture
   reads as noisy as a real ISO 3200 frame). Measured on the Kodak corpus at 2×:
-  **+0.29 dB** at σ 8 uniform noise and **+0.22/+0.48 dB** under realistic
-  shot noise (σ 3→10 and σ 4.5→15), −0.03 dB when enabled with ε=0, and
-  −0.19 dB if the level is over-declared. Mild noise (σ≈2.5) gains nothing,
-  which is why the mode only arms from ISO 800. The engine also carries a
+  **+0.29 dB** at σ 8 uniform noise and **+0.22 dB** under the shot-noise regime
+  the gate measures (σ 3→10.5; stronger shot noise measured up to +0.49 dB in
+  the sweep documented in `tools/eval/README.md`), ≈+0.03 dB when enabled with
+  ε=0 (no measurable cost), and −0.19 dB if the level is over-declared. Mild noise (σ≈2.5) gains
+  nothing, so the studio offers the toggle only when the file carries an EXIF
+  ISO and never auto-arms it (the constant is not yet calibrated against real
+  camera files, and over-declaring costs fidelity). The engine also carries a
   signal-dependent threshold ε(y) = k·√(a·y+b), selected by passing shot_k > 0
   to `vice_upscale_ranged_noisy` (k = 0 gives the scalar form). It is gated but
   not the shipped default: it measures +0.260/+0.487 dB against a per-image
@@ -84,7 +91,9 @@ box projection) → integer-exact block quantization.
   and 100% on flat tiles).
 - **Parallel multi-worker tiling.** Large inputs split into overlapping halo tiles;
   tiles are scheduled concurrently across a Web Worker pool scaling up to 8 CPU
-  cores with real-time per-tile progress. Tiled output is bit-exact versus whole-image.
+  cores with real-time per-tile progress. Tiled output is bit-exact versus
+  whole-image at 2×/3×/4× (the sample grid is tile-origin independent; gated by
+  `node tools/wasm/tiling-check.mjs`).
 - Measured quality: +0.52 dB over the best fixed kernel on Set5 2×, ringing
   down 3–6× on photos, loop ahead of fixed kernels on every Kodak image at
   4× and 8×. The reproducible half of that record lives in `tools/eval`:
@@ -110,7 +119,8 @@ A single-surface comparison workspace:
   zoom and pan freely with high-DPI canvas rendering.
 - **Measured memory ceiling.** The studio refuses a job by a byte model fitted to
   measured WASM heap growth, not by a guess: peak tracks float64 HR planes, so it
-  depends on scale (3.5 / 7.2 / 8.7 / 10.3 planes per HR pixel at 2/3/4/8×) and
+  depends on scale (≈2.5 / ≈5.7 / 8.7 / 9.1 measured planes per HR pixel at
+  2/3/4/8×; the admission model rounds up to 4 / 8 / 9.5 / 9.5) and
   barely on channel count — 512² at 8× needs ~1.3 GB whether the image is RGBA or
   grayscale. A 768 MB ceiling therefore caps 8× at 384 px on the long side;
   `tools/wasm/mem-check.mjs` re-measures the model and fails if it under-counts.
@@ -143,7 +153,7 @@ vice/
 │  ├─ wasm-build.sh             # em++ bash build script
 │  └─ wasm-build.ps1            # em++ PowerShell build script (Windows)
 ├─ tools/wasm/        # entry.cpp, node smoke test, tiling agreement probe
-├─ web/               # Next.js 16.4 + React 19.3 studio (bun, Turbopack)
+├─ web/               # Next.js 16.5 + React 19.3 studio (bun, Turbopack)
 ├─ web/app/           # PWA manifest, viewport metadata, service worker register
 ├─ web/features/      # workspace, viewport, controls, export formats
 ├─ web/workers/ lib/  # multi-worker pool, engine (tiling, ceilings)

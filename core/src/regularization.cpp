@@ -1,10 +1,16 @@
 #include "regularization.h"
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
 
 namespace vice {
 
 void laplacian_into(const std::vector<double>& d, int w, int h, std::vector<double>& out) {
+  // Same guard as analyze_artifacts: a short plane would read past d and write
+  // past out, so reject it rather than rely on every caller's arithmetic.
+  if (w <= 0 || h <= 0 || d.size() < (size_t)w * h)
+    throw std::invalid_argument("laplacian: plane smaller than its geometry");
   if (out.size() != d.size()) out.assign(d.size(), 0.0);
   for (int y = 0; y < h; y++)
     for (int x = 0; x < w; x++) {
@@ -80,6 +86,8 @@ RegMaps regularization_maps(const std::vector<double>& lr, int lw, int lh, int s
 void regularization_step(const std::vector<double>& x, int w, int h, const RegMaps& m,
                          double eta1, double eta2, std::vector<double>& out, RegScratch& scratch) {
   if (out.size() != x.size()) out.assign(x.size(), 0.0);
+  if (m.vEdge.size() != x.size() || m.loHR.size() != x.size() || m.hiHR.size() != x.size())
+    throw std::invalid_argument("regularization maps do not match the plane");
 
   if (eta1 != 0.0) {
     if (m.wFreq.size() != x.size())
@@ -131,6 +139,8 @@ std::vector<double> regularization_step(const std::vector<double>& x, int w, int
 void deblock_correction(const std::vector<double>& x, int w, int h, int s,
                         double strength, const DeblockParams& p,
                         int phase_x, int phase_y, std::vector<double>& out) {
+  if (w <= 0 || h <= 0 || s <= 0 || x.size() < (size_t)w * h)
+    throw std::invalid_argument("deblock: plane smaller than its geometry");
   if (out.size() != x.size()) out.assign(x.size(), 0.0);
   else std::fill(out.begin(), out.end(), 0.0);
   if (p.eta3 == 0.0 || strength == 0.0) return;

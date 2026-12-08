@@ -10,7 +10,9 @@ const nextConfig: NextConfig = {
   reactCompiler: true,
   experimental: {
     turbopackRustReactCompiler: true,
-    // reclaim stale compile work during long dev sessions (dev-only).
+    // Reclaim unreachable compile work from memory and the persistent cache.
+    // Applies to dev and build (on by default in 16.5; stated explicitly to
+    // keep the caching policy visible).
     turbopackGc: true,
     // compile client dynamic imports on first request, not up front.
     turbopackLazyDynamicImports: true,
