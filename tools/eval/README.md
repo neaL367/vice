@@ -96,7 +96,22 @@ node tools/eval/bench-photos.mjs --verbose
 node tools/eval/bench-photos.mjs --update
 
 # Other scales (default 2,4; 8 needs ~1 GB and a while)
-node tools/eval/bench-photos.mjs --scales 2,3,4,8
+# 3x center-crops images whose dimensions are not divisible by 3, so Kodak
+# actually produces cases instead of silently skipping all of them.
+node tools/eval/bench-photos.mjs --scales 2,3,4,8 --limit 6
+
+# Candidate engine through the same harness (no gate; write per-case JSON)
+node tools/eval/bench-photos.mjs --engine .scratch/probe/out/core.js \
+  --scales 2,3,4 --no-gate --json .scratch/probe/results/exp.json
+
+# Realistic LR degradations and extra metrics
+node tools/eval/bench-photos.mjs --degrade blur:0.6 --channels rgb --metrics psnr,ssim,de2000
+node tools/eval/bench-photos.mjs --degrade yuv420 --channels chroma
+node tools/eval/bench-photos.mjs --degrade jpeg:8 --channels rgb   # needs ffmpeg
+
+# Standard report-only sets (download once; gitignored)
+node tools/eval/fetch-sets.mjs --sets set5,set14
+node tools/eval/bench-photos.mjs --corpus set5,set14 --no-gate
 
 # Score Lanczos-3 / bicubic / Mitchell through the same quantiser (~1 min)
 node tools/eval/bench-photos.mjs --baselines
@@ -126,6 +141,47 @@ comparable. *Ringing* is the mean overshoot beyond the truth's own 3×3 range in
 levels/pixel. The gate fails a case on any of: PSNR drop >0.05 dB, edge-PSNR
 drop >0.05 dB, ringing growth >0.15, SSIM drop >0.002, a broken exact-sum
 contract, or a forward residual above 1e-9 (normal runs are ~1e-14).
+
+**Extended measurement (report-only).** The same harness also supports:
+
+- `--channels rgb|chroma|all` — RGB and Cb/Cr PSNR, because every shipped
+  baseline is luma-only.
+- `--metrics ms-ssim,banding,de2000` — MS-SSIM, a deterministic banding proxy
+  (second-difference energy in the flattest half of the truth), and CIEDE2000.
+- `--degrade bicubic|blur:SIGMA|yuv420|jpeg:Q` — anti-aliased bicubic LR,
+  linear-light Gaussian blur (SIGMA in LR pixels) before box sampling, 4:2:0
+  chroma subsampling, and an optional ffmpeg JPEG round-trip (`Q` is ffmpeg
+  `q:v` 2..31; skipped/failed loudly when ffmpeg is absent).
+- `--corpus kodak,set5,set14,bsd100,urban100` and `fetch-sets.mjs` — Kodak is
+  the gate; the standard sets are report-only until deliberately promoted, and
+  live under the gitignored `data/sets/`.
+- `--engine CORE.js`, `--json PATH`, `--perf` — candidate runs and per-case
+  ms/heap measurement.
+- Scales that do not divide an image (3× on 768×512) are measured on a
+  deterministic center crop, so a scale cannot silently check zero cases.
+
+New metrics are **report-only**: `--update` stores whatever was computed, so do
+not run it during an experiment. Compare the candidate's per-case JSON against
+the unchanged shipped baseline.
+
+**Experiment protocol.** Pre-register the hypothesis (`.scratch/probe/experiments.json`),
+build the candidate behind a `VICE_EXPERIMENT_*` define with a separate
+`core.js`, and run shipped and candidate on the same corpus. Strict fidelity
+acceptance: mean PSNR ≥ baseline + 0.05 dB, edge PSNR ≥ baseline, ringing ≤
+baseline + 0.02, SSIM/MS-SSIM ≥ baseline, no image more than 0.02 dB below its
+baseline, exact sums and residual unchanged. Opt-in modes must be off by
+default, never auto-armed, and badged when they waive sums.
+
+```sh
+# Build an isolated variant (never touches the committed wasm)
+powershell -File tools/eval/build-variant.ps1 -Out .scratch/probe/out/e1-bicubic/core.js -BpKernel Bicubic
+powershell -File tools/eval/build-variant.ps1 -Out .scratch/probe/out/e2-lanczos4/core.js -InitKernel Lanczos4
+powershell -File tools/eval/build-variant.ps1 -Out .scratch/probe/out/e3-2-6-4/core.js -Stage2 2 -Stage4 6
+
+# Score each against the unchanged shipped baseline
+node tools/eval/bench-photos.mjs --engine .scratch/probe/out/e1-bicubic/core.js \
+  --scales 2,3,4 --no-gate --json .scratch/probe/results/e1-bicubic.json --perf
+```
 
 **Corpus.** 24 Kodak PNGs (~15 MB), gitignored under `tools/eval/data/photos/`:
 
@@ -223,6 +279,21 @@ the tiled entry removed the dead entry and closed the gap; a native test pins
 that the degenerate form (a = 0, k = eps/sqrt(b)) reproduces the scalar path
 bit for bit, so nothing was lost by merging.
 
+## PSF opt-in gate
+
+```sh
+node tools/eval/check-psf.mjs     # NIMG, SIGMA, ITERS env overrides available
+```
+
+H11's PSF-aware mode reconstructs against `y = D·Bσ·x` (lens blur before box
+sampling) instead of `y = Dx`. It is opt-in and waives exact sums because
+exact box projection would enforce the wrong constraint once `B ≠ I`. The
+gate generates blurred LR from Kodak truth, declares σ, and checks ≥+0.25 dB
+gain, ≥50% of the gain at σ±0.15, and no per-image regression >0.05 dB.
+Current: **+0.310 dB** at σ=0.45 LR px / 24 passes, sensitivity +0.481/−0.038,
+worst image +0.043 dB, at ~7.5× the default cost. σ cannot be inferred from
+the engine residual, so the UI must ask the user to declare it.
+
 ## ISO calibration (noise path)
 
 ```sh
@@ -272,15 +343,22 @@ encoder binary, so it is not part of this script.
 tools/eval/
 ├── run-golden.mjs        # Constraint regression runner (Infinity cases)
 ├── baselines.json        # Stored constraint baselines
-├── bench-photos.mjs      # Fidelity bench (PSNR / edge / ringing / residual)
-├── photo-baselines.json  # Per-case fidelity baselines
+├── bench-photos.mjs      # Fidelity bench (corpora, degradations, candidate runs)
+├── build-variant.ps1     # isolated experimental WASM build (kernel/stage flags)
+├── photo-baselines.json  # Kodak per-case fidelity baselines
+├── photo-baselines.<corpus>.json  # Report-only standard-set baselines
+├── fetch-sets.mjs        # Download Set5/Set14/BSD100/Urban100 (gitignored)
 ├── check-16bit.mjs       # 16-bit engine gate (scales 2/3/4/8, sums, residual)
 ├── check-png16.mjs       # web 16-bit data path (codec ⇄ engine ⇄ codec)
 ├── check-noise.mjs       # noise path: clean cost, uniform + shot gain, sums
+├── check-psf.mjs         # opt-in PSF mode: declared-softness gain + sensitivity
+├── check-burst.mjs       # synthetic multi-frame burst fusion quality + exact sums
 ├── calibrate-iso.mjs     # ISO -> sigma estimator/selftest (needs ffmpeg)
-├── lib/images.mjs        # shared PNG reader + box downsample
-├── lib/metrics.mjs       # shared luma/PSNR helpers
+├── lib/images.mjs        # PNG reader, resamplers, degradations
+├── lib/metrics.mjs       # PSNR/SSIM/MS-SSIM/ΔE2000/banding
+├── lib/corpus.mjs        # corpus paths and baseline naming
 ├── data/photos/          # Kodak corpus (gitignored)
+├── data/sets/            # standard SR sets (gitignored)
 └── README.md             # This file
 ```
 
@@ -289,8 +367,9 @@ tools/eval/
 - Node.js ≥ 18 (ES modules; `fs`, `path`, `url`, `zlib` — all built-in;
   `bench-photos.mjs` decodes PNG itself, no image library)
 - `web/public/wasm/core.js` + `core.wasm` (Vice WASM binary)
-- The Kodak corpus for `bench-photos.mjs` (see above; `run-golden.mjs` needs none)
+- The Kodak corpus for the default gate (`run-golden.mjs` needs none); standard
+  sets are optional via `fetch-sets.mjs`
 - `calibrate-iso.mjs` additionally needs `ffmpeg`/`ffprobe` on PATH for JPEG
   decode/probe and for real-file calibration (its synthetic lossless selftest
-  runs without them)
+  runs without them); `--degrade jpeg` also needs `ffmpeg`
 - No third-party npm packages

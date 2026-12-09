@@ -57,3 +57,9 @@ A stale `next start` from an earlier session can still serve old chunks.
   16-bit PNG samples are treated as sRGB; embedded ICC/gAMA profiles are not
   applied (canvas remains the colour-managed fallback for 8-bit sources).
 - `workers/vice.worker.ts` — message protocol; one WASM core per worker.
+
+The studio also exposes an opt-in softness control for camera-blurred inputs:
+the user declares σ in LR pixels and the engine reconstructs against a blurred
+forward model. It costs ~7× more time, is capped to ≤512px inputs, and is
+badged "sums waived" — it deliberately does not honour the exact block-sum
+guarantee. It is never auto-armed and cannot be combined with the noise path.

@@ -120,6 +120,15 @@ int vice_upscale_ranged_noisy(const uint8_t* in, int w, int h, int ch, int scale
 /* RMS forward residual ‖DHx−y‖ of the last successful vice_upscale* call on
  * this thread, in levels (shared by the 8-bit and 16-bit paths). The slot is
  * thread-local; failed calls return -1 and leave it unchanged. */
+/* Optional extension: PSF-aware reconstruction (H11). Present when the build
+ * exports it. Declares a Gaussian lens blur before box sampling, so it does
+ * NOT honour the exact block-sum guarantee and must be labelled accordingly.
+ * sigma is in LR pixels; callers must declare it (it cannot be inferred from
+ * the residual). */
+int vice_upscale_psf(const unsigned char* in, int w, int h, int ch, int scale,
+                     unsigned char* out, double sigma, int iters, double eta2);
+double vice_psf_last_residual(void);
+
 double vice_last_residual(void);
 
 #ifdef __cplusplus

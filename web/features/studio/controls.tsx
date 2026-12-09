@@ -15,6 +15,10 @@ export function Controls({
   noiseOn,
   setNoiseOn,
   noisy,
+  psf,
+  softness,
+  setSoftness,
+  canSoftness,
   inDims,
   outDims,
   canUse8,
@@ -42,6 +46,11 @@ export function Controls({
   setNoiseOn: (on: boolean) => void;
   /** True when the shown result came from the noise-tolerant path. */
   noisy?: boolean;
+  /** Declared lens softness when the PSF path was used (sums waived). */
+  psf?: number;
+  softness: number;
+  setSoftness: (v: number) => void;
+  canSoftness: boolean;
   inDims: string;
   outDims: string;
   canUse8: boolean;
@@ -114,6 +123,22 @@ export function Controls({
           </button>
         )}
 
+        {canSoftness && (
+          <button
+            onClick={() => setSoftness(softness > 0 ? 0 : 0.45)}
+            aria-pressed={softness > 0}
+            disabled={noiseOn}
+            title="Opt-in blur correction: declare the input's lens softness (σ 0.45 LR px). It costs ~7× more time and waives exact block sums."
+            className={`vx-pop min-h-[32px] rounded-full px-3 text-[12.5px] font-medium disabled:opacity-30 ${
+              softness > 0
+                ? "bg-[#2a1512] text-[#ff9d94] ring-1 ring-[#5a2b27] ring-inset"
+                : "text-[#a8a29e] hover:bg-white/[0.06] hover:text-[#f5f4f0]"
+            }`}
+          >
+            Softness · σ {softness > 0 ? softness.toFixed(2) : "off"}
+          </button>
+        )}
+
         <p className="flex flex-wrap items-center justify-center gap-1.5 font-mono text-[12px] text-[#a8a29e] tabular-nums">
           <span>{inDims}</span>
           <span aria-hidden="true" className="text-[#3a3632]">→</span>
@@ -132,6 +157,14 @@ export function Controls({
               title="Reconstructed with the noise-tolerant path: block sums are not exact, so this result does not downscale back to the input."
             >
               noise · sums waived
+            </span>
+          )}
+          {psf !== undefined && (
+            <span
+              className="rounded-full bg-[#2a1512] px-1.5 py-0.5 text-[10.5px] font-medium tracking-wide text-[#ff9d94]"
+              title={`PSF-aware reconstruction at declared softness σ ${psf.toFixed(2)} LR px: block sums are deliberately waived.`}
+            >
+              softness σ {psf.toFixed(2)} · sums waived
             </span>
           )}
           {precise && (

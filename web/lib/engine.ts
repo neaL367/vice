@@ -375,6 +375,53 @@ export async function upscaleImage(
 }
 
 /**
+ * Opt-in PSF-aware reconstruction (H11). The caller DECLARES lens softness in
+ * LR pixels; it cannot be inferred from the residual. This path deliberately
+ * waives exact block sums (no box projection) and costs ~7x the default loop,
+ * so it is capped to modest inputs and never auto-armed.
+ */
+export async function upscaleImagePsf(
+  input: Uint8ClampedArray,
+  w: number,
+  h: number,
+  scale: Exclude<Scale, 8>,
+  sigma: number,
+  iters = 24,
+): Promise<UpscaleResult> {
+  if (input.length !== w * h * 4) throw new Error("upscale: sample count mismatch");
+  if (!(sigma > 0) || !Number.isFinite(sigma)) throw new Error("input softness must be positive");
+  if (Math.max(w, h) > 512)
+    throw new Error("Softness correction is limited to inputs ≤512px on the long side.");
+  const peak = estimatePeakBytes(w, h, scale) * 3;
+  if (peak > PEAK_CAP_BYTES)
+    throw new Error(`Softness correction needs ≈${Math.round(peak / 1048576)}MB for this image. Try 2× or a smaller image.`);
+
+  // load() is the single cached core loader used by every worker entry.
+  const c = await load();
+  if (!c._vice_upscale_psf || !c._vice_psf_last_residual)
+    throw new Error("WASM core has no PSF extension");
+  const t0 = performance.now();
+  const ow = w * scale, oh = h * scale;
+  const pin = c._malloc(input.length), pout = c._malloc(ow * oh * 4);
+  if (!pin || !pout) {
+    if (pin) c._free(pin);
+    if (pout) c._free(pout);
+    throw new Error("WASM out of memory while allocating PSF buffers");
+  }
+  try {
+    c.HEAPU8.set(input, pin);
+    const rc = c._vice_upscale_psf(pin, w, h, 4, scale, pout, sigma, iters, 0.5);
+    if (rc !== 0) throw new Error(`vice_upscale_psf failed: ${rc}`);
+    const data = new Uint8ClampedArray(ow * oh * 4);
+    data.set(c.HEAPU8.subarray(pout, pout + ow * oh * 4));
+    return { data, w: ow, h: oh, residual: c._vice_psf_last_residual(), ms: performance.now() - t0 };
+  } finally {
+    c._free(pin);
+    c._free(pout);
+  }
+}
+
+/**
  * 16-bit upscale (ABI v6). Samples are full-range u16 with ch = 1 | 3 | 4, and
  * every s×s output block sums to s² × the source sample at 16-bit granularity.
  *

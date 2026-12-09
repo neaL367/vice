@@ -6,6 +6,7 @@ import {
   upscaleImage,
   upscaleImage16,
   upscaleImageNoisy,
+  upscaleImagePsf,
   upscaleTile,
   upscaleTile16,
 } from "../lib/engine";
@@ -67,6 +68,17 @@ export type RunNoisyMsg = {
   eps: number;
 };
 
+/** Opt-in PSF-aware reconstruction; the studio declares the lens softness. */
+export type RunPsfMsg = {
+  type: "runPsf";
+  id: number;
+  pixels: Uint8ClampedArray<ArrayBuffer>;
+  w: number;
+  h: number;
+  scale: 2 | 3 | 4;
+  sigma: number;
+};
+
 export type Tile16Msg = {
   type: "tile16";
   id: number;
@@ -105,7 +117,9 @@ export type TileMsg = {
 };
 
 self.onmessage = async (
-  ev: MessageEvent<RunMsg | Run16Msg | RunNoisyMsg | BurstMsg | TileMsg | Tile16Msg | DiffRequest>,
+  ev: MessageEvent<
+    | RunMsg | Run16Msg | RunNoisyMsg | RunPsfMsg | BurstMsg | TileMsg | Tile16Msg | DiffRequest
+  >,
 ) => {
   const msg = ev.data;
   if (msg.type === "diff") {
@@ -121,6 +135,18 @@ self.onmessage = async (
   if (msg.type === "runNoisy") {
     try {
       const r = await upscaleImageNoisy(msg.pixels, msg.w, msg.h, msg.scale, msg.eps);
+      self.postMessage(
+        { type: "done", id: msg.id, data: r.data, w: r.w, h: r.h, residual: r.residual, ms: r.ms },
+        { transfer: [r.data.buffer] },
+      );
+    } catch (e) {
+      self.postMessage({ type: "error", id: msg.id, message: String(e) });
+    }
+    return;
+  }
+  if (msg.type === "runPsf") {
+    try {
+      const r = await upscaleImagePsf(msg.pixels, msg.w, msg.h, msg.scale, msg.sigma);
       self.postMessage(
         { type: "done", id: msg.id, data: r.data, w: r.w, h: r.h, residual: r.residual, ms: r.ms },
         { transfer: [r.data.buffer] },

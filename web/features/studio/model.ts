@@ -32,6 +32,8 @@ export type Job =
       precise?: PreciseResult;
       /** Non-zero when the result used the opt-in noise path (guarantee waived). */
       noisyEps?: number;
+      /** Declared lens softness (LR px) when the PSF path was used; sums waived. */
+      psfSigma?: number;
     }
   | { kind: "error"; input: StudioImage | null; name: string; frames: StudioImage[] | null; message: string };
 

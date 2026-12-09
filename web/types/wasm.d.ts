@@ -99,4 +99,17 @@ export interface ViceCore {
     outPtr: number,
     shiftsPtr: number, // 0 = NULL (in-core registration + gating)
   ) => number;
+  // Optional H11 extension: PSF-aware reconstruction. Waives exact sums.
+  readonly _vice_upscale_psf?: (
+    inPtr: number,
+    w: number,
+    h: number,
+    ch: number,
+    scale: number,
+    outPtr: number,
+    sigma: number,
+    iters: number,
+    eta2: number,
+  ) => number;
+  readonly _vice_psf_last_residual?: () => number;
 }

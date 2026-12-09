@@ -6,6 +6,19 @@
 namespace vice {
 
 namespace {
+// Experiment-only: Kaiser window needs the modified Bessel I0. A short power
+// series is exact enough for beta <= 8 and is deterministic on every platform.
+double bessel_i0(double x) {
+  double sum = 1.0, term = 1.0;
+  const double half = x * 0.5;
+  for (int k = 1; k <= 40; k++) {
+    term *= (half / k) * (half / k);
+    sum += term;
+    if (term < 1e-17 * sum) break;
+  }
+  return sum;
+}
+
 double sinc(double x) {
   if (x == 0.0) return 1.0;
   const double px = M_PI * x;
@@ -55,6 +68,17 @@ double kernel_weight(Kernel k, double x) {
       return ax < 2.0 ? sinc(x) * sinc(x / 2.0) : 0.0;
     case Kernel::Lanczos3:
       return ax < 3.0 ? sinc(x) * sinc(x / 3.0) : 0.0;
+    case Kernel::Lanczos4:
+      return ax < 4.0 ? sinc(x) * sinc(x / 4.0) : 0.0;
+    case Kernel::Kaiser: {
+      if (ax >= 4.0) return 0.0;
+#ifndef VICE_KAISER_BETA
+#define VICE_KAISER_BETA 6.0
+#endif
+      constexpr double beta = VICE_KAISER_BETA;
+      const double z = std::sqrt(std::max(0.0, 1.0 - (x / 4.0) * (x / 4.0)));
+      return sinc(x) * bessel_i0(beta * z) / bessel_i0(beta);
+    }
   }
   return 0.0;
 }
@@ -71,6 +95,9 @@ double kernel_radius(Kernel k) {
       return 2.0;
     case Kernel::Lanczos3:
       return 3.0;
+    case Kernel::Lanczos4:
+    case Kernel::Kaiser:
+      return 4.0;
   }
   return 1.0;
 }

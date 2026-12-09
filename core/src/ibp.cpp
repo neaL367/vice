@@ -9,8 +9,15 @@
 namespace vice {
 
 IbpResult reconstruct_ibp(const std::vector<double>& lr, int lw, int lh, int s, int iters,
-                           const std::vector<double>* x0, const double* clamp_lo_hi,
-                           const DeblockParams* deblock) {
+                          const std::vector<double>* x0, const double* clamp_lo_hi,
+                          const DeblockParams* deblock) {
+  IbpScratch scratch;
+  return reconstruct_ibp(lr, lw, lh, s, iters, x0, clamp_lo_hi, deblock, scratch);
+}
+
+IbpResult reconstruct_ibp(const std::vector<double>& lr, int lw, int lh, int s, int iters,
+                          const std::vector<double>* x0, const double* clamp_lo_hi,
+                          const DeblockParams* deblock, IbpScratch& scratch) {
   if (lw <= 0 || lh <= 0 || s <= 0 || iters < 0 || lr.size() != (size_t)lw * lh)
     throw std::invalid_argument("bad dims");
   double lo = std::numeric_limits<double>::infinity();
@@ -27,7 +34,7 @@ IbpResult reconstruct_ibp(const std::vector<double>& lr, int lw, int lh, int s, 
   const int hh = lh * s;
   const size_t hr_size = (size_t)hw * hh;
   std::vector<double> x =
-      (x0 && x0->size() == hr_size) ? *x0 : upsample(lr, lw, lh, s, Kernel::Lanczos3);
+      (x0 && x0->size() == hr_size) ? *x0 : upsample(lr, lw, lh, s, kInitKernel);
   IbpResult r;
   r.residuals.push_back(forward_residual(x, hw, hh, lr, lw, lh, s));
   if (iters == 0) {
@@ -37,25 +44,31 @@ IbpResult reconstruct_ibp(const std::vector<double>& lr, int lw, int lh, int s, 
   }
   // Default objective includes R_edge-only regularization (matches the TS
   // reference default): penalize overshoot during reconstruction, keep range.
-  RegMaps maps = regularization_maps(lr, lw, lh, s, REG_ETA1_DEFAULT != 0.0);
+  scratch.maps = regularization_maps(lr, lw, lh, s, REG_ETA1_DEFAULT != 0.0);
   // JPEG evidence is a property of the observation: analyze once. A null
   // deblock (or absent evidence) keeps every pass on the legacy path.
-  ArtifactStats art;
-  bool use_deblock = false;
+  scratch.has_deblock = false;
   if (deblock && deblock->eta3 != 0.0) {
-    art = analyze_artifacts(lr, lw, lh);
-    use_deblock = art.jpeg_present;
+    scratch.art = analyze_artifacts(lr, lw, lh);
+    scratch.has_deblock = scratch.art.jpeg_present;
   }
 
-  UpsamplePlan bilinear_plan = make_upsample_plan(lw, lh, s, Kernel::Bilinear);
-  RegScratch reg_scratch;
-  std::vector<double> rlr(lr.size());
-  std::vector<double> horiz_buf((size_t)hw * lh);
-  std::vector<double> corr(hr_size);
-  std::vector<double> corrected(hr_size);
-  std::vector<double> reg(hr_size);
-  std::vector<double> dbl;
-  if (use_deblock) dbl.resize(hr_size);
+  scratch.bilinear_plan = make_upsample_plan(lw, lh, s, kBpKernel);
+  if (scratch.rlr.size() != lr.size()) scratch.rlr.resize(lr.size());
+  if (scratch.horiz_buf.size() != (size_t)hw * lh) scratch.horiz_buf.resize((size_t)hw * lh);
+  if (scratch.corr.size() != hr_size) scratch.corr.resize(hr_size);
+  if (scratch.corrected.size() != hr_size) scratch.corrected.resize(hr_size);
+  if (scratch.reg.size() != hr_size) scratch.reg.resize(hr_size);
+  if (scratch.has_deblock && scratch.dbl.size() != hr_size) scratch.dbl.resize(hr_size);
+  const RegMaps& maps = scratch.maps;
+  const UpsamplePlan& bilinear_plan = scratch.bilinear_plan;
+  RegScratch& reg_scratch = scratch.reg_scratch;
+  std::vector<double>& rlr = scratch.rlr;
+  std::vector<double>& horiz_buf = scratch.horiz_buf;
+  std::vector<double>& corr = scratch.corr;
+  std::vector<double>& corrected = scratch.corrected;
+  std::vector<double>& reg = scratch.reg;
+  std::vector<double>& dbl = scratch.dbl;
 
   for (int t = 0; t < iters; t++) {
     compute_residual_lr(x, hw, hh, lr, lw, lh, s, rlr);
@@ -63,9 +76,9 @@ IbpResult reconstruct_ibp(const std::vector<double>& lr, int lw, int lh, int s, 
     for (size_t i = 0; i < hr_size; i++) corrected[i] = x[i] + corr[i];
     regularization_step(corrected, hw, hh, maps, REG_ETA1_DEFAULT, REG_ETA2_DEFAULT, reg,
                         reg_scratch);
-    if (use_deblock) {
-      deblock_correction(corrected, hw, hh, s, art.jpeg_strength, *deblock,
-                         art.phase_x, art.phase_y, dbl);
+    if (scratch.has_deblock) {
+      deblock_correction(corrected, hw, hh, s, scratch.art.jpeg_strength, *deblock,
+                         scratch.art.phase_x, scratch.art.phase_y, dbl);
       for (size_t i = 0; i < hr_size; i++) {
         double v = corrected[i] - reg[i] + dbl[i];
         corrected[i] = v < lo ? lo : v > hi ? hi : v;
@@ -129,11 +142,11 @@ IbpResult reconstruct_ibp_auto(const std::vector<double>& lr, int lw, int lh, in
   const int hh = lh * s;
   const size_t hr_size = (size_t)hw * hh;
   std::vector<double> x =
-      (x0 && x0->size() == hr_size) ? *x0 : upsample(lr, lw, lh, s, Kernel::Lanczos3);
+      (x0 && x0->size() == hr_size) ? *x0 : upsample(lr, lw, lh, s, kInitKernel);
   IbpResult r;
   r.residuals.push_back(forward_residual(x, hw, hh, lr, lw, lh, s));
   RegMaps maps = regularization_maps(lr, lw, lh, s, REG_ETA1_DEFAULT != 0.0);
-  UpsamplePlan bilinear_plan = make_upsample_plan(lw, lh, s, Kernel::Bilinear);
+  UpsamplePlan bilinear_plan = make_upsample_plan(lw, lh, s, kBpKernel);
   RegScratch reg_scratch;
   std::vector<double> rlr(lr.size());
   std::vector<double> horiz_buf((size_t)hw * lh);

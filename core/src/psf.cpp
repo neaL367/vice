@@ -1,0 +1,151 @@
+// H11: PSF-aware reconstruction, promoted from .scratch/probe/psf_experiment.cpp.
+// Opt-in only: the default path keeps the exact box-sum guarantee; this path
+// deliberately waives it and reports a separate residual.
+#include "psf.h"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "forward.h"
+#include "kernels.h"
+#include "regularization.h"
+
+namespace vice {
+namespace {
+
+static double g_psf_residual = -1.0;
+
+void blur_hr(const std::vector<double>& in, int w, int h, double sigma,
+             std::vector<double>& out) {
+  if (sigma <= 1e-6) { out = in; return; }
+  const int r = static_cast<int>(std::ceil(sigma * 3.0));
+  const size_t n = static_cast<size_t>(2 * r + 1);
+  std::vector<double> k(n);
+  double sum = 0.0;
+  for (int i = -r; i <= r; i++) {
+    k[static_cast<size_t>(i + r)] = std::exp(-static_cast<double>(i * i) / (2 * sigma * sigma));
+    sum += k[static_cast<size_t>(i + r)];
+  }
+  for (double& v : k) v /= sum;
+  std::vector<double> tmp(in.size());
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      double acc = 0.0;
+      for (int t = -r; t <= r; t++) {
+        const int xx = std::min(w - 1, std::max(0, x + t));
+        acc += in[static_cast<size_t>(y) * w + xx] * k[static_cast<size_t>(t + r)];
+      }
+      tmp[static_cast<size_t>(y) * w + x] = acc;
+    }
+  out.resize(in.size());
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      double acc = 0.0;
+      for (int t = -r; t <= r; t++) {
+        const int yy = std::min(h - 1, std::max(0, y + t));
+        acc += tmp[static_cast<size_t>(yy) * w + x] * k[static_cast<size_t>(t + r)];
+      }
+      out[static_cast<size_t>(y) * w + x] = acc;
+    }
+}
+
+// No exact projection; the clamp and R_edge penalty keep the iterate bounded.
+double reconstruct_psf_channel(const std::vector<double>& lr, int lw, int lh, int s, int iters,
+                               double sigma_hr, double eta2, std::vector<double>& x,
+                               const std::vector<double>* x0) {
+  const int hw = lw * s, hh = lh * s;
+  const size_t hr_size = static_cast<size_t>(hw) * hh;
+  double lo = 1e300, hi = -1e300;
+  for (double v : lr) { lo = std::min(lo, v); hi = std::max(hi, v); }
+
+  x = (x0 && x0->size() == hr_size) ? *x0 : upsample(lr, lw, lh, s, kInitKernel);
+  RegMaps maps = regularization_maps(lr, lw, lh, s);
+  UpsamplePlan bilinear = make_upsample_plan(lw, lh, s, kBpKernel);
+  RegScratch scratch;
+
+  std::vector<double> blurred, down, rlr, rblur(static_cast<size_t>(lw) * lh), corr, corrected, reg;
+  double res = 0.0;
+  for (int t = 0; t < iters; t++) {
+    blur_hr(x, hw, hh, sigma_hr, blurred);
+    box_downsample_into(blurred, hw, hh, s, down);
+    double se = 0.0;
+    for (size_t i = 0; i < down.size(); i++) {
+      const double d = down[i] - lr[i];
+      se += d * d;
+    }
+    res = std::sqrt(se / down.size());
+    rlr.resize(down.size());
+    for (size_t i = 0; i < down.size(); i++) rlr[i] = lr[i] - down[i];
+    // Adjoint of a symmetric Gaussian at the LR scale.
+    blur_hr(rlr, lw, lh, sigma_hr, rblur);
+    upsample_apply(bilinear, rblur, corr, blurred);
+    corrected.resize(hr_size);
+    for (size_t i = 0; i < hr_size; i++) corrected[i] = x[i] + corr[i];
+    regularization_step(corrected, hw, hh, maps, 0.0, eta2, reg, scratch);
+    for (size_t i = 0; i < hr_size; i++) {
+      double v = corrected[i] - reg[i];
+      corrected[i] = v < lo ? lo : v > hi ? hi : v;
+    }
+    x.swap(corrected);
+  }
+  return res;
+}
+
+}  // namespace
+
+int upscale_psf(const unsigned char* in, int w, int h, int ch, int scale,
+                unsigned char* out, double sigma_lr, int iters, double eta2) {
+  if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
+      (scale != 2 && scale != 3 && scale != 4 && scale != 8) ||
+      !std::isfinite(sigma_lr) || sigma_lr < 0.0 || iters < 0 || !std::isfinite(eta2))
+    return -1;
+  const int ow = w * scale, oh = h * scale;
+  std::vector<double> lr(static_cast<size_t>(w) * h), x;
+  double worst = 0.0;
+  for (int c = 0; c < ch; c++) {
+    for (int i = 0; i < w * h; i++) lr[static_cast<size_t>(i)] = in[static_cast<size_t>(i) * ch + c];
+    if (scale == 4 || scale == 8) {
+      std::vector<double> prior;
+      int stage_scale = 2;
+      while (true) {
+        const std::vector<double>* init = nullptr;
+        std::vector<double> up_init;
+        if (!prior.empty()) {
+          up_init = upsample(prior, w * (stage_scale / 2), h * (stage_scale / 2), 2, kInitKernel);
+          init = &up_init;
+        }
+        const double r = reconstruct_psf_channel(lr, w, h, stage_scale, iters,
+                                                 sigma_lr * stage_scale, eta2, x, init);
+        worst = std::max(worst, r);
+        if (stage_scale == scale) break;
+        prior = x;
+        stage_scale *= 2;
+      }
+    } else {
+      worst = reconstruct_psf_channel(lr, w, h, scale, iters, sigma_lr * scale, eta2, x, nullptr);
+    }
+    for (int by = 0; by < h; by++)
+      for (int bx = 0; bx < w; bx++)
+        for (int dy = 0; dy < scale; dy++)
+          for (int dx = 0; dx < scale; dx++) {
+            const double v = x[static_cast<size_t>((by * scale + dy) * ow + bx * scale + dx)];
+            const int q = static_cast<int>(std::floor(v + 0.5));
+            out[static_cast<size_t>(((by * scale + dy) * ow + bx * scale + dx) * ch + c)] =
+                static_cast<unsigned char>(q < 0 ? 0 : q > 255 ? 255 : q);
+          }
+  }
+  g_psf_residual = worst;
+  return 0;
+}
+
+double psf_last_residual(void) { return g_psf_residual; }
+
+}  // namespace vice
+
+extern "C" int vice_upscale_psf(const unsigned char* in, int w, int h, int ch, int scale,
+                                unsigned char* out, double sigma_lr, int iters, double eta2) {
+  return vice::upscale_psf(in, w, h, ch, scale, out, sigma_lr, iters, eta2);
+}
+
+extern "C" double vice_psf_last_residual(void) { return vice::psf_last_residual(); }

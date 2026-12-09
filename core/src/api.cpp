@@ -85,6 +85,17 @@ void quantize_exact(const double* blk, int s, double target, Sample* out) {
     vals = heap_vals.data();
     frac = heap_frac.data();
   }
+#ifdef VICE_EXPERIMENT_QUANTIZER
+  // E4: prefer the flattest in-block samples when spending the ±1 correction,
+  // so an edge sample is less likely to be the one that changes. Sums stay exact.
+  double stack_clamped[64];
+  std::vector<double> heap_clamped;
+  double* clamped = stack_clamped;
+  if (n > 64) {
+    heap_clamped.resize(n);
+    clamped = heap_clamped.data();
+  }
+#endif
   long sum = 0;
   for (int i = 0; i < n; i++) {
     double c = clamp_sample<MAXV>(blk[i]);
@@ -97,23 +108,57 @@ void quantize_exact(const double* blk, int s, double target, Sample* out) {
     if (q > MAXV) q = MAXV;
     vals[i] = q;
     frac[i] = c - q;  // ∈ [-0.5, 0.5]: >0 wants up, <0 wants down
+#ifdef VICE_EXPERIMENT_QUANTIZER
+    clamped[i] = c;
+#endif
     sum += q;
   }
   long err = std::lround(target) - sum;
+#ifdef VICE_EXPERIMENT_QUANTIZER
+  const auto local_grad = [&](int i) {
+    const int x = i % s, y = i / s;
+    const int xm = x > 0 ? x - 1 : x, xp = x + 1 < s ? x + 1 : x;
+    const int ym = y > 0 ? y - 1 : y, yp = y + 1 < s ? y + 1 : y;
+    return std::fabs(clamped[y * s + xp] - clamped[y * s + xm]) +
+           std::fabs(clamped[yp * s + x] - clamped[ym * s + x]);
+  };
+#endif
   while (err != 0) {
     int best = -1;
     if (err > 0) {
       double bf = -1e9;
+#ifdef VICE_EXPERIMENT_QUANTIZER
+      double bg = 1e18;
+      for (int i = 0; i < n; i++) {
+        if (vals[i] >= MAXV) continue;
+        const double g = local_grad(i);
+        if (g < bg - 1e-9 || (std::fabs(g - bg) <= 1e-9 && frac[i] > bf)) {
+          bf = frac[i]; bg = g; best = i;
+        }
+      }
+#else
       for (int i = 0; i < n; i++)
         if (vals[i] < MAXV && frac[i] > bf) { bf = frac[i]; best = i; }
+#endif
       if (best < 0) break;
       vals[best]++;
       frac[best] -= 1.0;
       err--;
     } else {
       double bf = 1e9;
+#ifdef VICE_EXPERIMENT_QUANTIZER
+      double bg = 1e18;
+      for (int i = 0; i < n; i++) {
+        if (vals[i] <= 0) continue;
+        const double g = local_grad(i);
+        if (g < bg - 1e-9 || (std::fabs(g - bg) <= 1e-9 && frac[i] < bf)) {
+          bf = frac[i]; bg = g; best = i;
+        }
+      }
+#else
       for (int i = 0; i < n; i++)
         if (vals[i] > 0 && frac[i] < bf) { bf = frac[i]; best = i; }
+#endif
       if (best < 0) break;
       vals[best]--;
       frac[best] += 1.0;

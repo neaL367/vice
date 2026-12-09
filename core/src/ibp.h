@@ -1,5 +1,6 @@
 #pragma once
 #include <vector>
+#include "kernels.h"
 #include "regularization.h"
 
 namespace vice {
@@ -30,6 +31,22 @@ struct IbpResult {
 // never reach the stall. Not wired, and not worth a photo-specific policy: this
 // is the same "unobservable from the image" family as H11/H13.
 // Reproduce: .scratch/probe/h689.mjs (experimental wasm, vice_exp_auto).
+// Reusable scratch for consecutive reconstruction stages. Buffers are resized
+// (not reallocated) when geometry changes; the arithmetic and accumulation
+// order are unchanged, so staged output stays byte-identical.
+struct IbpScratch {
+  RegMaps maps;
+  UpsamplePlan bilinear_plan;
+  RegScratch reg_scratch;
+  ArtifactStats art;
+  std::vector<double> rlr, horiz_buf, corr, corrected, reg, dbl;
+  bool has_deblock = false;
+};
+
+IbpResult reconstruct_ibp(const std::vector<double>& lr, int lw, int lh, int s, int iters,
+                          const std::vector<double>* x0, const double* clamp_lo_hi,
+                          const DeblockParams* deblock, IbpScratch& scratch);
+
 struct AutoIters {
   int min_iters = 2;
   int max_iters = 8;

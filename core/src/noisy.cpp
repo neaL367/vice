@@ -29,9 +29,9 @@ double reconstruct_noisy(const std::vector<double>& lr, int lw, int lh, int scal
     hi = clamp_lo_hi[1];
   }
 
-  x = (x0 && x0->size() == n) ? *x0 : upsample(lr, lw, lh, scale, Kernel::Lanczos3);
+  x = (x0 && x0->size() == n) ? *x0 : upsample(lr, lw, lh, scale, kInitKernel);
   RegMaps maps = regularization_maps(lr, lw, lh, scale, /*need_freq=*/false);
-  UpsamplePlan bilinear = make_upsample_plan(lw, lh, scale, Kernel::Bilinear);
+  UpsamplePlan bilinear = make_upsample_plan(lw, lh, scale, kBpKernel);
   RegScratch scratch;
 
   std::vector<double> down, horiz, rlr((size_t)lw * lh), corr, corrected, reg;

@@ -271,7 +271,7 @@ function ActiveWorkspace({
   onPickFiles: (fs: File[]) => void;
   onReset: () => void;
   download: (out: StudioImage, name: string, s: number, precise?: PreciseResult) => void;
-  upscale: (s: Scale, opts?: { eps?: number }) => Promise<void>;
+  upscale: (s: Scale, opts?: { eps?: number; softness?: number }) => Promise<void>;
   onCancel: () => void;
 }) {
   const result = job.kind === "done" ? job.output : null;
@@ -297,6 +297,8 @@ function ActiveWorkspace({
   // render is a WeakMap lookup.
   const noiseIso = lookupIso(input.data)?.iso ?? null;
   const [noiseOn, setNoiseOn] = useState(false);
+  // Opt-in PSF softness: never auto-armed, mutually exclusive with noise.
+  const [softness, setSoftness] = useState(0);
   const preciseSrc = lookupPreciseSource(input.data);
   // The 8× cap is depth-aware: 16-bit RGB/RGBA moves more bytes than RGBA8, so
   // the advertised 384px side can still exceed the byte ceiling.
@@ -320,9 +322,13 @@ function ActiveWorkspace({
         : `${r.off.toLocaleString()}/${r.blocks.toLocaleString()} off · max ${r.maxDelta.toFixed(1)}`;
     } else {
       const r = verifyBlockSums(job.output, input, job.scale, 4);
-      text = r.exact
-        ? `exact · ${r.blocks.toLocaleString()} blocks`
-        : `${r.off.toLocaleString()}/${r.blocks.toLocaleString()} off · max ${r.maxDelta.toFixed(2)}`;
+      // Noise and PSF results deliberately waive exact sums: always report the
+      // measured deviation rather than an "exact" badge that would be false.
+      text = job.noisyEps || job.psfSigma
+        ? `${r.off.toLocaleString()}/${r.blocks.toLocaleString()} off · max ${r.maxDelta.toFixed(2)}`
+        : r.exact
+          ? `exact · ${r.blocks.toLocaleString()} blocks`
+          : `${r.off.toLocaleString()}/${r.blocks.toLocaleString()} off · max ${r.maxDelta.toFixed(2)}`;
     }
     setVerify({ key: resultKey, text });
   }
@@ -590,6 +596,10 @@ function ActiveWorkspace({
           noiseOn={noiseOn}
           setNoiseOn={setNoiseOn}
           noisy={job.kind === "done" && Boolean(job.noisyEps)}
+          psf={job.kind === "done" ? job.psfSigma : undefined}
+          softness={softness}
+          setSoftness={setSoftness}
+          canSoftness={framesN === 1 && !preciseSrc && scale !== 8}
           inDims={`${input.w}×${input.h}`}
           outDims={
             job.kind === "done" && job.scale === scale
@@ -603,7 +613,10 @@ function ActiveWorkspace({
           working={working}
           canDownload={job.kind === "done"}
           onUpscale={() =>
-            void upscale(scale, { eps: noiseOn && noiseIso ? epsFromIso(noiseIso) : 0 })
+            void upscale(scale, {
+              eps: noiseOn && noiseIso ? epsFromIso(noiseIso) : 0,
+              softness,
+            })
           }
           onCancel={onCancel}
           onDownload={() => {

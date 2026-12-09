@@ -125,7 +125,7 @@ BurstRegistration estimate_registration(const std::vector<std::vector<double>>& 
     if (maxShift < 0.25 && diff > 0.5) out.keep = {0};
   }
   if (out.keep.size() >= 2) {
-    const auto up0 = upsample(ref, lw, lh, s, Kernel::Lanczos3);
+    const auto up0 = upsample(ref, lw, lh, s, kInitKernel);
     // Presized gate scratch (the gate runs once per frame; shared buffers).
     std::vector<double> gate_shift((size_t)lw * s * lh * s);
     std::vector<double> gate_p((size_t)lw * lh);
@@ -171,11 +171,14 @@ BurstResult reconstruct_burst(const std::vector<std::vector<double>>& frames, in
   }
   const int hw = lw * s, hh = lh * s;
   const size_t hr_size = (size_t)hw * hh;
-  std::vector<double> x = upsample(ref, lw, lh, s, Kernel::Lanczos3);
+#ifdef VICE_EXPERIMENT_BURST_LOCAL
+  const int ow = hw;  // HR row stride for local-weight indexing
+#endif
+  std::vector<double> x = upsample(ref, lw, lh, s, kInitKernel);
   // Zero-alloc pass loop: buffers are sized once above the loop; arithmetic
   // order is unchanged, so results are float-identical to the allocating
   // reference flow.
-  UpsamplePlan bilinear_plan = make_upsample_plan(lw, lh, s, Kernel::Bilinear);
+  UpsamplePlan bilinear_plan = make_upsample_plan(lw, lh, s, kBpKernel);
   std::vector<double> shifted(hr_size);
   std::vector<double> pred((size_t)lw * lh);
   std::vector<double> rlr((size_t)lw * lh);
@@ -188,6 +191,10 @@ BurstResult reconstruct_burst(const std::vector<std::vector<double>>& frames, in
   // Outlier or poorly registered frames get penalized via their alignment
   // residual ||shifted(ref) - frame_k|| relative to median residual.
   std::vector<double> weights(use.size(), 1.0);
+#ifdef VICE_EXPERIMENT_BURST_LOCAL
+  std::vector<std::vector<double>> local_w;
+  std::vector<double> local_sum;
+#endif
   double total_weight = 0.0;
   if (registration.estimated && use.size() > 1) {
     std::vector<double> residuals(use.size(), 0.0);
@@ -225,6 +232,30 @@ BurstResult reconstruct_burst(const std::vector<std::vector<double>>& frames, in
       }
       total_weight += weights[idx];
     }
+#ifdef VICE_EXPERIMENT_BURST_LOCAL
+    // E6: per-LR-pixel reliability from the local alignment residual, blended
+    // with the frame's global confidence weight. Sums are normalized per pixel
+    // so the fusion still projects exactly against frame 0.
+    local_w.assign(use.size(), std::vector<double>((size_t)lw * lh, 0.0));
+    local_sum.assign((size_t)lw * lh, 0.0);
+    for (size_t idx = 0; idx < use.size(); idx++) {
+      const int k = use[idx];
+      double confidence = 1.0;
+      if (k != 0) {
+        confidence = std::clamp(reg[k].confidence, 0.1, 1.0);
+        shift_image(ref, lw, lh, reg[k].dx, reg[k].dy, ref_shifted);
+      }
+      for (size_t i = 0; i < local_sum.size(); i++) {
+        double w = weights[idx] * confidence;
+        if (k != 0) {
+          const double d = ref_shifted[i] - frames[k][i];
+          w *= std::exp(-0.5 * (d / med) * (d / med));
+        }
+        local_w[idx][i] = w;
+        local_sum[i] += w;
+      }
+    }
+#endif
   } else {
     for (size_t idx = 0; idx < use.size(); idx++) total_weight += weights[idx];
   }
@@ -240,7 +271,15 @@ BurstResult reconstruct_burst(const std::vector<std::vector<double>>& frames, in
       for (size_t i = 0; i < rlr.size(); i++) rlr[i] = frames[k][i] - pred[i];
       upsample_apply(bilinear_plan, rlr, up, horiz);
       shift_image(up, hw, hh, -reg[k].dx * s, -reg[k].dy * s, back);
-      for (size_t i = 0; i < corr.size(); i++) corr[i] += back[i] * w_k;
+      for (size_t i = 0; i < corr.size(); i++) {
+#ifdef VICE_EXPERIMENT_BURST_LOCAL
+        if (!local_w.empty()) {
+          const size_t li = (size_t)(i / (ow * s)) * lw + (size_t)((i % ow) / s);
+          w_k = local_w[idx][li] / std::max(local_sum[li], 1e-12);
+        }
+#endif
+        corr[i] += back[i] * w_k;
+      }
     }
     for (size_t i = 0; i < nd.size(); i++) {
       const double v = x[i] + corr[i];

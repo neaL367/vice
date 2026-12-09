@@ -28,6 +28,7 @@ add_library(vice STATIC
   src/burst.cpp
   src/color.cpp
   src/api.cpp
+  src/psf.cpp
 )
 target_include_directories(vice PUBLIC include PRIVATE src)
 target_compile_definitions(vice PRIVATE _USE_MATH_DEFINES)

@@ -773,3 +773,29 @@ test("verify shows the range guarantee holding on a default-path result", async 
   await expect(page.getByText(/^exact · [\d,]+ blocks$/)).toBeVisible({ timeout: 20_000 });
   expect(errors).toEqual([]);
 });
+
+test("opt-in softness reconstructs with sums explicitly waived", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("/");
+  // PSF mode is deliberately capped to <=512px inputs (7x cost); use a small
+  // synthetic image instead of the 768x512 photo fixture.
+  await page.locator('input[type="file"]').first().setInputFiles({
+    name: "soft.bmp",
+    mimeType: "image/bmp",
+    buffer: makeBmp({ width: 128, height: 96, value: (x, y) => (x * 5 + y * 3) & 255 }),
+  });
+
+  const softness = page.getByRole("button", { name: /Softness/ });
+  await expect(softness).toHaveAttribute("aria-pressed", "false");
+  await softness.click();
+  await page.getByRole("button", { name: "Upscale" }).click();
+  await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90_000 });
+
+  // The opt-in path must say plainly that block sums are waived, and Verify
+  // must report a deviation instead of claiming exactness.
+  await expect(page.getByText(/softness σ .* sums waived/)).toBeVisible();
+  await page.getByRole("button", { name: "Verify block sums" }).click();
+  await expect(page.getByText(/\d+\/[\d,]+ off · max/)).toBeVisible({ timeout: 20_000 });
+  expect(errors).toEqual([]);
+});

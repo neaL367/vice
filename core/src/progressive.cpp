@@ -6,6 +6,19 @@
 
 namespace vice {
 
+// Experiment hook E3: fixed pass allocation per stage. Defaults expand to the
+// caller's `iters`, so a normal build runs 4 passes at every stage exactly as
+// before. Variant builds pass -DVICE_STAGE_ITERS_2=n etc.
+#ifndef VICE_STAGE_ITERS_2
+#define VICE_STAGE_ITERS_2 iters
+#endif
+#ifndef VICE_STAGE_ITERS_4
+#define VICE_STAGE_ITERS_4 iters
+#endif
+#ifndef VICE_STAGE_ITERS_8
+#define VICE_STAGE_ITERS_8 iters
+#endif
+
 ProgressiveResult reconstruct_progressive(const std::vector<double>& y, int lw, int lh,
                                           int target_scale, int iters,
                                           const double* clamp_lo_hi,
@@ -17,13 +30,17 @@ ProgressiveResult reconstruct_progressive(const std::vector<double>& y, int lw, 
   ProgressiveResult out;
   std::vector<double> prior;
   bool have_prior = false;
+  // One scratch reused by every stage: maps and plans are recomputed for each
+  // scale, but the large HR buffers are resized rather than reallocated.
+  IbpScratch scratch;
   for (int s = 2;; s *= 2) {
+    const int stage_iters = s == 2 ? VICE_STAGE_ITERS_2 : (s == 4 ? VICE_STAGE_ITERS_4 : VICE_STAGE_ITERS_8);
     IbpResult r;
     if (!have_prior) {
-      r = reconstruct_ibp(y, lw, lh, s, iters, nullptr, clamp_lo_hi, deblock);
+      r = reconstruct_ibp(y, lw, lh, s, stage_iters, nullptr, clamp_lo_hi, deblock, scratch);
     } else {
-      auto init = upsample(prior, lw * (s / 2), lh * (s / 2), 2, Kernel::Lanczos3);
-      r = reconstruct_ibp(y, lw, lh, s, iters, &init, clamp_lo_hi, deblock);
+      auto init = upsample(prior, lw * (s / 2), lh * (s / 2), 2, kInitKernel);
+      r = reconstruct_ibp(y, lw, lh, s, stage_iters, &init, clamp_lo_hi, deblock, scratch);
     }
     StageReport st;
     st.scale = s;

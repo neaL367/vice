@@ -133,7 +133,7 @@ export function useStudioJob() {
     setJob({ kind: "idle" });
   }
 
-  async function upscale(scale: Scale, opts?: { eps?: number }) {
+  async function upscale(scale: Scale, opts?: { eps?: number; softness?: number }) {
     const cur = curRef.current;
     if (!cur || cur.kind === "working") return;
     const input =
@@ -158,6 +158,12 @@ export function useStudioJob() {
     const preciseIo = precise ? ioForChannels(precise.ch) : undefined;
     // Opt-in noise tolerance: 8-bit, whole-image, no burst, no 16-bit source.
     const noisyEps = !precise && !frames && opts?.eps && opts.eps > 0 ? opts.eps : 0;
+    // PSF mode is opt-in, mutually exclusive with noise, and only for 8-bit
+    // whole-image runs at 2/3/4x (7x cost, exact sums waived).
+    const psfSigma =
+      !precise && !frames && !noisyEps && scale !== 8 && opts?.softness && opts.softness > 0
+        ? opts.softness
+        : 0;
     const ctx: LaneContext = {
       workersRef,
       rejectRef,
@@ -179,7 +185,7 @@ export function useStudioJob() {
       } else if (scale !== 8 && !frames && !precise && needsTiling(input.w, input.h, scale)) {
         done = await runTiled8(ctx, input, scale, id, noisyEps);
       } else {
-        done = await runSingle(ctx, input, scale, id, frames, precise, noisyEps);
+        done = await runSingle(ctx, input, scale, id, frames, precise, noisyEps, psfSigma);
         // A WASM heap never shrinks, so a worker that just ran a large
         // whole-image job keeps that high-water mark for the tab's lifetime and
         // would invalidate the next run's admission. One respawn is cheaper.
@@ -233,6 +239,7 @@ export function useStudioJob() {
             ms: done.ms,
             precise: preciseResult,
             noisyEps: noisyEps > 0 ? noisyEps : undefined,
+            psfSigma: psfSigma > 0 ? psfSigma : undefined,
           };
         });
       });

@@ -3,10 +3,26 @@
 
 namespace vice {
 
-enum class Kernel { Nearest, Bilinear, Bicubic, Mitchell, Lanczos2, Lanczos3 };
+enum class Kernel {
+  Nearest, Bilinear, Bicubic, Mitchell, Lanczos2, Lanczos3,
+  // Experiment-only kernels (E2): Lanczos-4 and a Kaiser-windowed sinc.
+  Lanczos4, Kaiser,
+};
 
 double kernel_weight(Kernel k, double x);
 double kernel_radius(Kernel k);
+
+// Experiment hooks (E1/E2). Defaults are the shipped choices, so every normal
+// build is bit-identical; variant builds override with -D... on the compiler
+// line and score through tools/eval/bench-photos.mjs --engine.
+#ifndef VICE_INIT_KERNEL
+#define VICE_INIT_KERNEL Kernel::Lanczos3
+#endif
+#ifndef VICE_BP_KERNEL
+#define VICE_BP_KERNEL Kernel::Bilinear
+#endif
+inline constexpr Kernel kInitKernel = VICE_INIT_KERNEL;
+inline constexpr Kernel kBpKernel = VICE_BP_KERNEL;
 
 // Separable upscale with mirror (whole-sample symmetric) edges.
 // src: h×w row-major. Returns (h*s)×(w*s). Weights renormalized per pixel.

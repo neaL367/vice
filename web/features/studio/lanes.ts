@@ -322,6 +322,7 @@ export async function runSingle(
   frames: StudioImage[] | null,
   precise: PreciseSource | undefined,
   noisyEps: number,
+  psfSigma: number,
 ): Promise<WorkerDone | WorkerDone16> {
   const worker = ctx.workersRef.current[0];
   return new Promise((resolve, reject) => {
@@ -411,6 +412,16 @@ export async function runSingle(
       const copy = new Uint8ClampedArray(input.data);
       worker.postMessage(
         { type: "runNoisy", id, pixels: copy, w: input.w, h: input.h, scale, eps: noisyEps },
+        { transfer: [copy.buffer] },
+      );
+    } else if (psfSigma > 0) {
+      // Declared softness only; the engine waives exact sums on this path.
+      const copy = new Uint8ClampedArray(input.data);
+      worker.postMessage(
+        {
+          type: "runPsf", id, pixels: copy, w: input.w, h: input.h,
+          scale: scale as 2 | 3 | 4, sigma: psfSigma,
+        },
         { transfer: [copy.buffer] },
       );
     } else {
