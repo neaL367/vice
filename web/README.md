@@ -56,8 +56,9 @@ A stale `next start` from an earlier session can still serve old chunks.
 - `lib/` — engine wrapper (WASM, tiling, memory model), PNG I/O, EXIF, verify.
   16-bit PNG samples are treated as sRGB; a file with non-sRGB gamma, an ICC
   profile, or a transparency chunk is refused with a clear message instead of
-  having its colour silently shifted. 8-bit sources stay on the colour-managed
-  canvas path.
+  having its colour silently shifted. An eXIf orientation tag rotates the
+  full-depth samples before preview, reconstruction and export. 8-bit sources
+  stay on the colour-managed canvas path.
 - `workers/vice.worker.ts` — message protocol; one WASM core per worker.
 
 With **Batch** on, dropping multiple files upscales them one at a time (instead

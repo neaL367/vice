@@ -56,6 +56,7 @@ function readU32(b: Uint8Array, o: number, le: boolean): number {
 }
 
 const ISO_TAG = 0x8827; // PhotographicSensitivity
+const ORIENTATION_TAG = 0x0112;
 const EXIF_IFD = 0x8769;
 
 /** Parses the TIFF/Exif block and returns the ISO value, or null. */
@@ -94,6 +95,27 @@ export function parseExifIso(tiff: Uint8Array): number | null {
   if (top.exifOffset !== null) {
     const sub = readIfd(top.exifOffset, false);
     if (sub.iso !== null) return sub.iso;
+  }
+  return null;
+}
+
+/** TIFF orientation (1..8) from IFD0; 1 means no rotation needed. */
+export function parseExifOrientation(tiff: Uint8Array): number | null {
+  if (tiff.length < 8) return null;
+  const le = tiff[0] === 0x49 && tiff[1] === 0x49;
+  if (!le && !(tiff[0] === 0x4d && tiff[1] === 0x4d)) return null;
+  if (readU16(tiff, 2, le) !== 42) return null;
+  const offset = readU32(tiff, 4, le);
+  if (offset + 2 > tiff.length) return null;
+  const count = readU16(tiff, offset, le);
+  for (let i = 0; i < count; i++) {
+    const entry = offset + 2 + i * 12;
+    if (entry + 12 > tiff.length) break;
+    if (readU16(tiff, entry, le) !== ORIENTATION_TAG) continue;
+    const type = readU16(tiff, entry + 2, le);
+    if (type !== 3 && type !== 4) return null;
+    const v = type === 3 ? readU16(tiff, entry + 8, le) : readU32(tiff, entry + 8, le);
+    return v >= 1 && v <= 8 ? v : null;
   }
   return null;
 }

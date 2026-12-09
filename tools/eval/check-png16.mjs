@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { encodePng16, decodePng, peekPngHeader, pngColorProfileIssue } from "../../web/lib/png.ts";
-import { encodePrecisePng, toDisplayRgba } from "../../web/lib/precise.ts";
+import { encodePrecisePng, toDisplayRgba, orientPrecise } from "../../web/lib/precise.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WASM = path.join(HERE, "../../web/public/wasm/core.js");
@@ -143,6 +143,13 @@ new DataView(badGamma.buffer).setUint32(16, 233000);
 
 const checks = [
   ["non-sRGB gamma is detected", pngColorProfileIssue(badGamma) === "non-sRGB gamma"],
+  [
+    "EXIF orientation 6 rotates full-depth samples",
+    (() => {
+      const r = orientPrecise({ w: 2, h: 1, ch: 1, samples: Uint16Array.from([100, 200]) }, 6);
+      return r.w === 1 && r.h === 2 && r.samples[0] === 100 && r.samples[1] === 200;
+    })(),
+  ],
   ["corrupt IDAT is rejected by CRC", crcCaught],
   ["decode round trip", decodeMismatch === 0],
   ["engine rc", rc === 0],

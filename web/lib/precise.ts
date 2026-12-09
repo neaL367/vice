@@ -7,7 +7,11 @@
 //
 // No React, no DOM beyond File/Blob: everything here is unit-testable.
 
-import { decodePng, encodePng16, peekPngHeader, pngColorProfileIssue, type PngChannels } from "./png";
+import {
+  decodePng, encodePng16, peekPngHeader, pngColorProfileIssue, pngExifPayload,
+  type PngChannels,
+} from "./png";
+import { parseExifOrientation } from "./exif";
 
 export interface PreciseSource {
   w: number;
@@ -39,7 +43,35 @@ export async function readPrecisePng(file: File): Promise<PreciseSource | null> 
     throw new Error(`16-bit PNG has ${profileIssue}; re-save it as sRGB without a colour profile.`);
   const img = await decodePng(await file.arrayBuffer());
   if (img.bitDepth !== 16) return null;
-  return { w: img.w, h: img.h, ch: img.ch, samples: img.data as Uint16Array };
+  return orientPrecise(
+    { w: img.w, h: img.h, ch: img.ch, samples: img.data as Uint16Array },
+    parseExifOrientation(pngExifPayload(head) ?? new Uint8Array(0)) ?? 1,
+  );
+}
+
+/** Apply the TIFF orientation to full-depth samples before preview/export. */
+export function orientPrecise(src: PreciseSource, orientation: number): PreciseSource {
+  const { w, h, ch } = src;
+  const rotate = orientation >= 5;
+  const ow = rotate ? h : w, oh = rotate ? w : h;
+  if (orientation === 1) return src;
+  const out = new Uint16Array(ow * oh * ch);
+  for (let oy = 0; oy < oh; oy++)
+    for (let ox = 0; ox < ow; ox++) {
+      let sx = ox, sy = oy;
+      switch (orientation) {
+        case 2: sx = w - 1 - ox; break;
+        case 3: sx = w - 1 - ox; sy = h - 1 - oy; break;
+        case 4: sy = h - 1 - oy; break;
+        case 5: sx = oy; sy = ox; break;
+        case 6: sx = oy; sy = h - 1 - ox; break;
+        case 7: sx = w - 1 - oy; sy = h - 1 - ox; break;
+        case 8: sx = w - 1 - oy; sy = ox; break;
+      }
+      for (let c = 0; c < ch; c++)
+        out[(oy * ow + ox) * ch + c] = src.samples[(sy * w + sx) * ch + c];
+    }
+  return { w: ow, h: oh, ch, samples: out };
 }
 
 const to8 = (v: number): number => (v * 255 + 32767) / 65535 | 0;

@@ -5,6 +5,36 @@ import path from "node:path";
 import { encodePng16 } from "../lib/png";
 import { ioForChannels, needsTiling } from "../lib/engine";
 
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (const byte of buf) {
+    c ^= byte;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** Insert an eXIf TIFF with IFD0 orientation into a 16-bit PNG. */
+function withOrientation(png: Uint8Array, orientation: number): Buffer {
+  const tiff = Buffer.alloc(26);
+  tiff.write("II", 0, "ascii");
+  tiff.writeUInt16LE(42, 2);
+  tiff.writeUInt32LE(8, 4);
+  tiff.writeUInt16LE(1, 8);
+  tiff.writeUInt16LE(0x0112, 10);
+  tiff.writeUInt16LE(3, 12);
+  tiff.writeUInt32LE(1, 14);
+  tiff.writeUInt16LE(orientation, 18);
+  const chunkData = Buffer.concat([Buffer.from("eXIf", "ascii"), tiff]);
+  const body = Buffer.alloc(4 + chunkData.length + 4);
+  body.writeUInt32BE(tiff.length, 0);
+  chunkData.copy(body, 4);
+  body.writeUInt32BE(crc32(chunkData), 4 + chunkData.length);
+  const bytes = Buffer.from(png);
+  const insertAt = 8 + 12 + bytes.readUInt32BE(8); // after IHDR
+  return Buffer.concat([bytes.subarray(0, insertAt), body, bytes.subarray(insertAt)]);
+}
+
 // 16-bit precision path, end to end and through the real UI: a 16-bit PNG is
 // decoded at full depth, reconstructed with the 16-bit engine entry, badged,
 // and downloaded at 16 bits. The fixture carries structure below one 8-bit
@@ -145,5 +175,31 @@ test("16-bit grayscale tiles and keeps its depth", async ({ page }) => {
 
   await page.getByRole("button", { name: "Verify block sums" }).click();
   await expect(page.getByText(/exact · [\d,]+ blocks/)).toBeVisible({ timeout: 60_000 });
+  expect(errors).toEqual([]);
+});
+
+test("16-bit EXIF orientation rotates samples before reconstruction", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const w = 48, h = 32, ch = 3 as const;
+  const samples = new Uint16Array(w * h * ch);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      for (let c = 0; c < ch; c++)
+        samples[(y * w + x) * ch + c] = (x * 1300 + y * 900 + c * 7000) & 0xffff;
+  const fixture = path.join(os.tmpdir(), "vice-16bit-oriented.png");
+  fs.writeFileSync(fixture, withOrientation(await encodePng16(w, h, ch, samples), 6));
+
+  await page.goto("/");
+  await page.locator('input[type="file"]').first().setInputFiles(fixture);
+  await page.getByRole("button", { name: "Upscale" }).click();
+  await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90_000 });
+  const dims = await page.evaluate(() => {
+    const c = document.querySelector('[data-role="output"]') as HTMLCanvasElement | null;
+    if (!c) throw new Error("output canvas missing");
+    return { w: c.width, h: c.height };
+  });
+  // 48x32 with orientation 6 is displayed as 32x48, then upscaled 2x.
+  expect(dims).toEqual({ w: h * 2, h: w * 2 });
   expect(errors).toEqual([]);
 });

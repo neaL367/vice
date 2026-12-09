@@ -60,6 +60,20 @@ export function pngColorProfileIssue(bytes: Uint8Array): string | null {
   return null;
 }
 
+/** TIFF payload of a PNG eXIf chunk, if present before IDAT. */
+export function pngExifPayload(bytes: Uint8Array): Uint8Array | null {
+  let off = 8;
+  while (off + 12 <= bytes.length) {
+    const len = u32(bytes, off);
+    if (len > 0x7fffffff || off + 12 + len > bytes.length) return null;
+    const type = String.fromCharCode(bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]);
+    if (type === "eXIf") return bytes.subarray(off + 8, off + 8 + len);
+    if (type === "IDAT") return null;
+    off += 12 + len;
+  }
+  return null;
+}
+
 /** Cheap header read: lets callers route a file without decoding pixels. */
 export function peekPngHeader(
   bytes: Uint8Array,
