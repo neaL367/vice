@@ -125,7 +125,8 @@ A single-surface comparison workspace:
   grayscale. A 768 MB ceiling therefore caps 8× at 384 px on the long side;
   `tools/wasm/mem-check.mjs` re-measures the model and fails if it under-counts.
 - **Control & cancellation:** Scale toggles (2×, 3×, 4×, 8×) with instant job
-  cancellation to regain control on long runs.
+  cancellation to regain control on long runs. Batch mode processes multiple
+  files sequentially and keeps every result for individual download.
 - **Opt-in softness correction:** For lens-blurred inputs, the user declares σ
   and the engine reconstructs against a blurred forward model (+0.31 dB at
   σ=0.45 LR px). It costs ~7× more time, is capped to ≤512px inputs, and is

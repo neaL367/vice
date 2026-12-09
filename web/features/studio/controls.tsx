@@ -21,6 +21,8 @@ export function Controls({
   softness,
   setSoftness,
   canSoftness,
+  batchMode,
+  setBatchMode,
   inDims,
   outDims,
   canUse8,
@@ -70,6 +72,8 @@ export function Controls({
   onVerify?: () => void;
   verifyText?: string | null;
   onPickFiles: (fs: File[]) => void;
+  batchMode: boolean;
+  setBatchMode: (on: boolean) => void;
 }) {
   return (
     <div className="flex w-full max-w-[720px] flex-col gap-2 rounded-2xl border border-[#2a2724] bg-[#171512] px-3 py-2.5 shadow-[0_24px_64px_-24px_rgba(0,0,0,0.8)] sm:px-4">
@@ -261,6 +265,18 @@ export function Controls({
               </button>
             </div>
           )}
+          <button
+            onClick={() => setBatchMode(!batchMode)}
+            aria-pressed={batchMode}
+            title="Batch: process multiple files one at a time instead of fusing them as a burst"
+            className={`vx-pop min-h-[32px] rounded-full px-3 text-[12.5px] font-medium ${
+              batchMode
+                ? "bg-[#f5f4f0] text-[#0e0d0c]"
+                : "text-[#a8a29e] hover:bg-white/[0.06] hover:text-[#f5f4f0]"
+            }`}
+          >
+            Batch
+          </button>
           <label className="vx-pop cursor-pointer rounded-full px-3 py-2 text-[13px] font-medium text-[#a8a29e] hover:bg-white/[0.06] hover:text-[#f5f4f0]">
             New
             <input

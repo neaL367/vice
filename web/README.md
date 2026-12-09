@@ -60,6 +60,10 @@ A stale `next start` from an earlier session can still serve old chunks.
   canvas path.
 - `workers/vice.worker.ts` — message protocol; one WASM core per worker.
 
+With **Batch** on, dropping multiple files upscales them one at a time (instead
+of fusing them as a burst) and keeps each result in a tray with its own
+download button.
+
 The studio also exposes an opt-in softness control for camera-blurred inputs:
 the user declares σ in LR pixels and the engine reconstructs against a blurred
 forward model. It costs ~7× more time, is capped to ≤512px inputs, and is

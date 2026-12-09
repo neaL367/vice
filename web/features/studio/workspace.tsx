@@ -21,7 +21,11 @@ import { eightXMaxSide, fitsEightX, ioForChannels, BURST_MAX_FRAMES } from "../.
 // React notes: plain components by design — the React Compiler (enabled in
 // next.config.ts) owns memoization. No manual useMemo/useCallback here.
 export function Workspace() {
-  const { job, openImage, openBurst, reset, upscale, cancel } = useStudioJob();
+  const { job, batch, openImage, openBurst, reset, upscale, upscaleBatch, cancel } = useStudioJob();
+  const [batchMode, setBatchMode] = useState(false);
+  const [batchResults, setBatchResults] = useState<
+    { name: string; output: StudioImage; precise?: PreciseResult; scale: Scale }[]
+  >([]);
   const [scale, setScale] = useState<Scale>(2);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("png");
   // JPEG has no alpha; choose the flattening background instead of forcing white.
@@ -63,6 +67,7 @@ export function Workspace() {
     if (scale === 8 && !fitsEightX(image.w, image.h, precise ? ioForChannels(precise.ch) : undefined))
       setScale(2);
     setPickError(null);
+    setBatchResults([]);
     setInstance((n) => n + 1);
     openImage(image, name);
   }
@@ -81,6 +86,22 @@ export function Workspace() {
     }
     try {
       const decoded = await Promise.all(imgs.map((f) => decodeFile(f)));
+      if (batchMode) {
+        const results = await upscaleBatch(
+          decoded.map(({ image, name }) => ({ image, name })),
+          scale,
+        );
+        setBatchResults(
+          results.map(({ name, result }) => ({
+            name,
+            output: result.output,
+            precise: result.precise,
+            scale,
+          })),
+        );
+        setPickError(null);
+        return;
+      }
       try {
         openBurst(decoded);
       } catch (e) {
@@ -219,7 +240,22 @@ export function Workspace() {
   if (job.kind === "idle") {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <Dropzone onImage={accept} onBurst={takeBurst} pickError={pickError} />
+        <Dropzone
+          onImage={accept}
+          onBurst={takeBurst}
+          pickError={pickError}
+          batchMode={batchMode}
+          setBatchMode={setBatchMode}
+        />
+        {batch && (
+          <p role="status" className="text-center text-[12.5px] text-[#a8a29e]">
+            Batch {batch.done + 1}/{batch.total} · {batch.name}
+          </p>
+        )}
+        <BatchTray
+          items={batchResults}
+          onDownload={(r) => download(r.output, r.name, r.scale, r.precise)}
+        />
       </div>
     );
   }
@@ -254,10 +290,18 @@ export function Workspace() {
         if (fs.length > 1) void takeBurst(fs);
         else void take(fs[0]);
       }}
-      onReset={reset}
+      onReset={() => {
+        setBatchResults([]);
+        reset();
+      }}
       download={download}
       upscale={upscale}
       onCancel={cancel}
+      batchMode={batchMode}
+      setBatchMode={setBatchMode}
+      batch={batch}
+      batchResults={batchResults}
+      onDownloadOne={(r) => download(r.output, r.name, r.scale, r.precise)}
     />
   );
 }
@@ -277,6 +321,11 @@ function ActiveWorkspace({
   download,
   upscale,
   onCancel,
+  batchMode,
+  setBatchMode,
+  batch,
+  batchResults,
+  onDownloadOne,
 }: {
   // verification runs on this workspace's own result, so it resets with the key
   input: StudioImage;
@@ -293,6 +342,11 @@ function ActiveWorkspace({
   download: (out: StudioImage, name: string, s: number, precise?: PreciseResult) => void;
   upscale: (s: Scale, opts?: { eps?: number; softness?: number }) => Promise<void>;
   onCancel: () => void;
+  batchMode: boolean;
+  setBatchMode: (on: boolean) => void;
+  batch: { done: number; total: number; name: string } | null;
+  batchResults: { name: string; output: StudioImage; precise?: PreciseResult; scale: Scale }[];
+  onDownloadOne: (r: { name: string; output: StudioImage; precise?: PreciseResult; scale: Scale }) => void;
 }) {
   const result = job.kind === "done" ? job.output : null;
   const working = job.kind === "working";
@@ -601,11 +655,17 @@ function ActiveWorkspace({
       </div>
 
       <div className="flex shrink-0 flex-col items-center gap-2 bg-[#0e0d0c] px-3 pt-3 pb-4 sm:px-5">
+        {batch && (
+          <p role="status" className="text-[12.5px] font-medium text-[#a8a29e]">
+            Batch {batch.done + 1}/{batch.total} · {batch.name}
+          </p>
+        )}
         {pickError && (
           <p role="alert" className="text-[12.5px] font-medium text-[#ff9d94]">
             {pickError}
           </p>
         )}
+        <BatchTray items={batchResults} onDownload={onDownloadOne} />
         <Controls
           scale={scale}
           setScale={setScale}
@@ -622,6 +682,8 @@ function ActiveWorkspace({
           softness={softness}
           setSoftness={setSoftness}
           canSoftness={framesN === 1 && !preciseSrc && scale !== 8}
+          batchMode={batchMode}
+          setBatchMode={setBatchMode}
           inDims={`${input.w}×${input.h}`}
           outDims={
             job.kind === "done" && job.scale === scale
@@ -657,6 +719,41 @@ function ActiveWorkspace({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Batch results are kept individually: each has its own download button. */
+function BatchTray({
+  items,
+  onDownload,
+}: {
+  items: { name: string; output: StudioImage; precise?: PreciseResult; scale: Scale }[];
+  onDownload: (r: { name: string; output: StudioImage; precise?: PreciseResult; scale: Scale }) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div
+      role="list"
+      aria-label="Batch results"
+      className="flex w-full max-w-[720px] flex-wrap justify-center gap-1.5"
+    >
+      {items.map((r, i) => (
+        <div
+          role="listitem"
+          key={`${r.name}-${i}`}
+          className="flex items-center gap-1 rounded-full border border-[#2a2724] bg-[#171512] px-2 py-1 text-[11px] text-[#a8a29e]"
+        >
+          <span className="max-w-[140px] truncate">{r.name}</span>
+          <button
+            onClick={() => onDownload(r)}
+            aria-label={`Download ${r.name}`}
+            className="rounded-full bg-[#f5f4f0] px-2 py-0.5 text-[10px] font-bold text-[#0e0d0c]"
+          >
+            ↓
+          </button>
+        </div>
+      ))}
     </div>
   );
 }

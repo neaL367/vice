@@ -774,6 +774,26 @@ test("verify shows the range guarantee holding on a default-path result", async 
   expect(errors).toEqual([]);
 });
 
+test("batch mode upscales files one at a time and keeps every result", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("/");
+  await page.getByRole("button", { name: /Batch off/ }).click();
+
+  const files = ["a.bmp", "b.bmp"].map((name, i) => ({
+    name,
+    mimeType: "image/bmp",
+    buffer: makeBmp({ width: 96, height: 72, value: (x, y) => (x * 3 + y * 5 + i * 40) & 255 }),
+  }));
+  await page.locator('input[type="file"]').first().setInputFiles(files);
+  const tray = page.getByRole("list", { name: "Batch results" });
+  await expect(tray).toBeVisible({ timeout: 30_000 });
+  await expect(tray.getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Download a.bmp" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download b.bmp" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("JPEG export can flatten transparency onto black", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));

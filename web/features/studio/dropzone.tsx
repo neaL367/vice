@@ -16,10 +16,14 @@ export function Dropzone({
   onImage,
   onBurst,
   pickError,
+  batchMode,
+  setBatchMode,
 }: {
   onImage: (img: StudioImage, name: string) => void;
   onBurst: (fs: File[]) => void;
   pickError: string | null;
+  batchMode: boolean;
+  setBatchMode: (on: boolean) => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const depth = useRef(0);
@@ -157,6 +161,21 @@ export function Dropzone({
             <span className="text-[13px] text-[#6f6c66]">
               or drag & drop · Ctrl+V to paste
             </span>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setBatchMode(!batchMode);
+              }}
+              aria-pressed={batchMode}
+              title="Batch: upscale multiple files one at a time instead of fusing them"
+              className={`vx-pop rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                batchMode
+                  ? "border-[#f5f4f0] bg-[#f5f4f0] text-[#0e0d0c]"
+                  : "border-[#2a2724] text-[#a8a29e]"
+              }`}
+            >
+              Batch {batchMode ? "on" : "off"}
+            </button>
           </div>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-1.5">

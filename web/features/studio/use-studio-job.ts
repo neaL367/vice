@@ -47,6 +47,8 @@ function createWorkerPool(): Worker[] {
 
 export function useStudioJob() {
   const [job, setJob] = useState<Job>({ kind: "idle" });
+  const [batch, setBatch] = useState<{ done: number; total: number; name: string } | null>(null);
+  const batchRef = useRef(false);
   const workersRef = useRef<Worker[]>([]);
   const idRef = useRef(0);
   const mountedRef = useRef(true);
@@ -133,21 +135,24 @@ export function useStudioJob() {
     setJob({ kind: "idle" });
   }
 
-  async function upscale(scale: Scale, opts?: { eps?: number; softness?: number }) {
-    const cur = curRef.current;
-    if (!cur || cur.kind === "working") return;
-    const input =
-      cur.kind === "done" || cur.kind === "ready" || cur.kind === "error"
-        ? cur.input
-        : null;
-    if (!input) return;
-    const name = cur.kind === "idle" ? "" : cur.name;
-    const frames =
-      (cur.kind === "done" || cur.kind === "ready" || cur.kind === "error") && cur.frames
-        ? cur.frames
-        : null;
-    setJob({ kind: "working", input, name, frames, scale, startedAt: Date.now(), progress: null });
-    const id = ++idRef.current;
+  type Execution = {
+    output: StudioImage;
+    precise?: PreciseResult;
+    residual: number;
+    ms: number;
+    noisyEps?: number;
+    psfSigma?: number;
+  };
+
+  /** Compute one job without touching job state; shared by single and batch. */
+  async function execute(
+    input: StudioImage,
+    name: string,
+    frames: StudioImage[] | null,
+    scale: Scale,
+    opts: { eps?: number; softness?: number } | undefined,
+    id: number,
+  ): Promise<Execution> {
     // A 16-bit source rides the same job lifecycle; only the worker call and
     // the export change. Its samples are found by the preview's buffer identity.
     const precise = lookupPreciseSource(input.data);
@@ -201,10 +206,6 @@ export function useStudioJob() {
         }
       }
 
-      // Superseded while running (reset, new image, cancel): drop the result
-      // instead of letting a queued transition resurrect the old workspace.
-      if (idRef.current !== id) return;
-
       // 16-bit results arrive as full-depth samples. The studio keeps an 8-bit
       // preview for the viewport and the samples for export, so the comparison
       // surface keeps working unchanged.
@@ -221,45 +222,75 @@ export function useStudioJob() {
       } else {
         output = { data: done.data, w: done.w, h: done.h };
       }
+      return {
+        output,
+        precise: preciseResult,
+        residual: done.residual,
+        ms: done.ms,
+        noisyEps: noisyEps > 0 ? noisyEps : undefined,
+        psfSigma: psfSigma > 0 ? psfSigma : undefined,
+      };
+    } finally {
+      // Lane cleanup owns rejectRef; keep the handle alive for lint's sake.
+      void ctx;
+    }
+  }
 
+  async function upscale(scale: Scale, opts?: { eps?: number; softness?: number }) {
+    const cur = curRef.current;
+    if (!cur || cur.kind === "working" || batchRef.current) return;
+    const input = cur.kind === "done" || cur.kind === "ready" || cur.kind === "error" ? cur.input : null;
+    if (!input) return;
+    const name = cur.kind === "idle" ? "" : cur.name;
+    const frames = (cur.kind === "done" || cur.kind === "ready" || cur.kind === "error") && cur.frames
+      ? cur.frames : null;
+    setJob({ kind: "working", input, name, frames, scale, startedAt: Date.now(), progress: null });
+    const id = ++idRef.current;
+    try {
+      const r = await execute(input, name, frames, scale, opts, id);
+      // A queued transition must not resurrect a superseded run.
+      if (idRef.current !== id) return;
       startTransition(() => {
-        // A functional updater re-checks the id when React APPLIES the update
-        // (the transition scope itself runs at scheduling time). This is what
-        // stops a queued done from overwriting an urgent reset/new-image.
         setJob((j) => {
           if (!mountedRef.current || idRef.current !== id) return j;
-          return {
-            kind: "done",
-            input,
-            name,
-            frames,
-            scale,
-            output,
-            residual: done.residual,
-            ms: done.ms,
-            precise: preciseResult,
-            noisyEps: noisyEps > 0 ? noisyEps : undefined,
-            psfSigma: psfSigma > 0 ? psfSigma : undefined,
-          };
+          return { kind: "done", input, name, frames, scale, ...r };
         });
       });
     } catch (e: unknown) {
-      // cancel()/unmount reject with an owned message and already set the
-      // right state; surfacing it again here would overwrite that state.
       if (e instanceof Error && (e.message === "cancelled" || e.message === "unmounted")) return;
       if (idRef.current !== id) return;
       startTransition(() => {
         setJob((j) => {
           if (!mountedRef.current || idRef.current !== id) return j;
           return {
-            kind: "error",
-            input,
-            name,
-            frames,
+            kind: "error", input, name, frames,
             message: e instanceof Error ? e.message : "We couldn't process this image.",
           };
         });
       });
+    }
+  }
+
+  /** Sequential batch export: returns results instead of replacing the job. */
+  async function upscaleBatch(
+    images: { image: StudioImage; name: string }[],
+    scale: Scale,
+    opts?: { eps?: number; softness?: number },
+  ): Promise<{ name: string; result: Execution }[]> {
+    if (batchRef.current || images.length === 0) return [];
+    batchRef.current = true;
+    const out: { name: string; result: Execution }[] = [];
+    try {
+      for (let i = 0; i < images.length; i++) {
+        setBatch({ done: i, total: images.length, name: images[i].name });
+        const id = ++idRef.current;
+        const r = await execute(images[i].image, images[i].name, null, scale, opts, id);
+        out.push({ name: images[i].name, result: r });
+      }
+      return out;
+    } finally {
+      batchRef.current = false;
+      setBatch(null);
     }
   }
 
@@ -290,7 +321,7 @@ export function useStudioJob() {
   // after every job change, and events fire after effects, so it is always
   // current when a callback reads it.)
 
-  return { job, openImage, openBurst, reset, upscale, cancel };
+  return { job, batch, openImage, openBurst, reset, upscale, upscaleBatch, cancel };
 }
 
 export async function decodeFile(
