@@ -10,6 +10,8 @@ export function Controls({
   setScale,
   exportFormat,
   setExportFormat,
+  jpegBg,
+  setJpegBg,
   precise,
   noiseIso,
   noiseOn,
@@ -38,6 +40,8 @@ export function Controls({
   setScale: (s: Scale) => void;
   exportFormat: ExportFormat;
   setExportFormat: (f: ExportFormat) => void;
+  jpegBg: "white" | "black";
+  setJpegBg: (bg: "white" | "black") => void;
   /** True when the result carries 16-bit samples for export. */
   precise?: boolean;
   /** EXIF ISO of the current source, null when absent. */
@@ -231,6 +235,22 @@ export function Controls({
                   {fmt === "jpeg" ? "jpg" : fmt}
                 </button>
               ))}
+              {exportFormat === "jpeg" && (
+                <div className="flex items-center gap-0.5" role="group" aria-label="JPEG background">
+                  {(["white", "black"] as const).map((bg) => (
+                    <button
+                      key={bg}
+                      onClick={() => setJpegBg(bg)}
+                      aria-pressed={jpegBg === bg}
+                      aria-label={`${bg} background`}
+                      title={`Flatten transparency onto ${bg}`}
+                      className={`h-4 w-4 rounded-full border ${
+                        bg === "white" ? "bg-white border-[#6f6c66]" : "bg-black border-[#6f6c66]"
+                      } ${jpegBg === bg ? "ring-1 ring-[#f5f4f0]" : ""}`}
+                    />
+                  ))}
+                </div>
+              )}
               <button
                 onClick={onDownload}
                 aria-label={`Download ${exportFormat.toUpperCase()}`}

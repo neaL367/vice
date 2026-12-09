@@ -24,6 +24,8 @@ export function Workspace() {
   const { job, openImage, openBurst, reset, upscale, cancel } = useStudioJob();
   const [scale, setScale] = useState<Scale>(2);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("png");
+  // JPEG has no alpha; choose the flattening background instead of forcing white.
+  const [jpegBg, setJpegBg] = useState<"white" | "black">("white");
   // Replace-path failures (dock picker, header picker, drop, paste) must
   // never fail silent — a dead "nothing happens" is worse than an error.
   const [pickError, setPickError] = useState<string | null>(null);
@@ -156,7 +158,7 @@ export function Workspace() {
         if (needBg) {
           // putImageData writes alpha verbatim (no composite), so alpha is
           // composited over white via the source-over draw below.
-          ctx.fillStyle = "#ffffff";
+          ctx.fillStyle = jpegBg === "black" ? "#000000" : "#ffffff";
           ctx.fillRect(0, 0, out.w, out.h);
           const tmp = new OffscreenCanvas(out.w, out.h);
           tmp.getContext("2d")!.putImageData(new ImageData(out.data, out.w, out.h), 0, 0);
@@ -171,7 +173,7 @@ export function Workspace() {
         c.height = out.h;
         const ctx = c.getContext("2d")!;
         if (needBg) {
-          ctx.fillStyle = "#ffffff";
+          ctx.fillStyle = jpegBg === "black" ? "#000000" : "#ffffff";
           ctx.fillRect(0, 0, out.w, out.h);
           const tmp = document.createElement("canvas");
           tmp.width = out.w;
@@ -239,6 +241,8 @@ export function Workspace() {
       setScale={setScale}
       exportFormat={exportFormat}
       setExportFormat={setExportFormat}
+      jpegBg={jpegBg}
+      setJpegBg={setJpegBg}
       pickError={pickError}
       onPickFiles={(fs) => {
         if (fs.length > 1) void takeBurst(fs);
@@ -259,6 +263,8 @@ function ActiveWorkspace({
   setScale,
   exportFormat,
   setExportFormat,
+  jpegBg,
+  setJpegBg,
   pickError,
   onPickFiles,
   onReset,
@@ -273,6 +279,8 @@ function ActiveWorkspace({
   setScale: (s: Scale) => void;
   exportFormat: ExportFormat;
   setExportFormat: (f: ExportFormat) => void;
+  jpegBg: "white" | "black";
+  setJpegBg: (bg: "white" | "black") => void;
   pickError: string | null;
   onPickFiles: (fs: File[]) => void;
   onReset: () => void;
@@ -597,6 +605,8 @@ function ActiveWorkspace({
           setScale={setScale}
           exportFormat={exportFormat}
           setExportFormat={setExportFormat}
+          jpegBg={jpegBg}
+          setJpegBg={setJpegBg}
           precise={job.kind === "done" && Boolean(job.precise)}
           noiseIso={framesN > 1 || preciseSrc ? null : noiseIso}
           noiseOn={noiseOn}

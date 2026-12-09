@@ -774,6 +774,24 @@ test("verify shows the range guarantee holding on a default-path result", async 
   expect(errors).toEqual([]);
 });
 
+test("JPEG export can flatten transparency onto black", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("/");
+  await page.locator('input[type="file"]').first().setInputFiles(PHOTO);
+  await page.getByRole("button", { name: "Upscale" }).click();
+  await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90_000 });
+
+  await page.getByRole("button", { name: "jpg" }).click();
+  const black = page.getByRole("button", { name: "black background" });
+  await black.click();
+  await expect(black).toHaveAttribute("aria-pressed", "true");
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: /Download JPEG/ }).click();
+  expect((await downloadPromise).suggestedFilename()).toMatch(/\.jpg$/);
+  expect(errors).toEqual([]);
+});
+
 test("AVIF export names the file after the bytes the browser actually produced", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
