@@ -1,7 +1,7 @@
 // Shared studio model: one job lifecycle, pixels cross once per transition.
 
 export type Scale = 2 | 3 | 4 | 8;
-export type ExportFormat = "png" | "webp" | "jpeg";
+export type ExportFormat = "png" | "webp" | "avif" | "jpeg";
 
 /** 16-bit reconstruction kept at full depth for export. */
 export interface PreciseResult {

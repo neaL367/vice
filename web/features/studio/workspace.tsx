@@ -124,10 +124,15 @@ export function Workspace() {
     const mime =
       exportFormat === "webp"
         ? "image/webp"
-        : exportFormat === "jpeg"
-          ? "image/jpeg"
-          : "image/png";
-    const quality = exportFormat === "jpeg" ? 0.92 : exportFormat === "webp" ? 0.95 : undefined;
+        : exportFormat === "avif"
+          ? "image/avif"
+          : exportFormat === "jpeg"
+            ? "image/jpeg"
+            : "image/png";
+    // Browsers may not implement every encoder; the blob.type check below names
+    // the file after what was actually produced, never the requested format.
+    const quality =
+      exportFormat === "jpeg" ? 0.92 : exportFormat === "webp" ? 0.95 : exportFormat === "avif" ? 0.9 : undefined;
     const needBg = exportFormat === "jpeg" && hasAlpha(out);
     try {
       // 16-bit sources export at full depth; the canvas path below would
@@ -188,7 +193,8 @@ export function Workspace() {
       // rejects the requested MIME silently falls back to PNG, and a .webp
       // containing PNG bytes is a trap for the next tool.
       const actualExt =
-        blob.type === "image/webp" ? "webp" : blob.type === "image/jpeg" ? "jpg" : "png";
+        blob.type === "image/webp" ? "webp" : blob.type === "image/avif" ? "avif" :
+        blob.type === "image/jpeg" ? "jpg" : "png";
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = name.replace(/\.[^.]+$/, "") + `-${s}x.${actualExt}`;

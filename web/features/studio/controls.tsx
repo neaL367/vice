@@ -218,7 +218,7 @@ export function Controls({
           )}
           {canDownload && (
             <div className="flex items-center gap-1 rounded-full border border-[#2a2724] bg-black/40 p-1">
-              {(["png", "webp", "jpeg"] as const).map((fmt) => (
+              {(["png", "webp", "avif", "jpeg"] as const).map((fmt) => (
                 <button
                   key={fmt}
                   onClick={() => setExportFormat(fmt)}

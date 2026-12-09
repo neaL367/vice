@@ -132,7 +132,9 @@ A single-surface comparison workspace:
   badged "sums waived" — it deliberately waives exact block sums and is never
   auto-armed.
 - **Export options:** Download in lossless **PNG**, high-efficiency **WebP**
-  (~70% smaller), or **JPEG** (with automatic alpha-background compositing).
+  (~70% smaller), **AVIF**, or **JPEG** (with automatic alpha-background
+  compositing). The filename always reflects the bytes the browser actually
+  produced, so an unsupported AVIF/WebP encoder degrades to PNG honestly.
 - **PWA & Offline:** Complete offline functionality via Service Worker caching
   and native standalone installation (`manifest.ts`, vector icons). 100% browser-local,
   zero telemetry, zero server dependencies.

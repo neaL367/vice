@@ -774,6 +774,24 @@ test("verify shows the range guarantee holding on a default-path result", async 
   expect(errors).toEqual([]);
 });
 
+test("AVIF export names the file after the bytes the browser actually produced", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("/");
+  await page.locator('input[type="file"]').first().setInputFiles(PHOTO);
+  await page.getByRole("button", { name: "Upscale" }).click();
+  await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90_000 });
+
+  // Chromium may not implement AVIF encoding; the app must name the file after
+  // the blob it got, not after the requested format.
+  await page.getByRole("button", { name: "avif" }).click();
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: /Download AVIF/ }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/\.(avif|png)$/);
+  expect(errors).toEqual([]);
+});
+
 test("opt-in softness reconstructs with sums explicitly waived", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
