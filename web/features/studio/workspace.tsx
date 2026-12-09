@@ -43,8 +43,14 @@ export function Workspace() {
     try {
       const { image, name } = await decodeFile(f);
       accept(image, name);
-    } catch {
-      setPickError("We couldn't read this image. Try another image.");
+    } catch (e) {
+      // Concrete refusals (e.g. non-sRGB 16-bit PNG) need to reach the user;
+      // a generic message would hide the actionable fix.
+      setPickError(
+        e instanceof Error && e.message.startsWith("16-bit")
+          ? e.message
+          : "We couldn't read this image. Try another image.",
+      );
     }
   }
 

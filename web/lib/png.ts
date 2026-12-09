@@ -36,6 +36,30 @@ function hasPngSignature(bytes: Uint8Array): boolean {
   return true;
 }
 
+/**
+ * Detect colour metadata this decoder does not apply. The engine reconstructs
+ * sRGB levels; an ICC profile, non-sRGB gamma, or transparency chunk would be
+ * silently ignored, so callers can refuse the precise path with a clear reason.
+ */
+export function pngColorProfileIssue(bytes: Uint8Array): string | null {
+  let off = 8;
+  while (off + 12 <= bytes.length) {
+    const len = u32(bytes, off);
+    if (len > 0x7fffffff || off + 12 + len > bytes.length) break;
+    const type = String.fromCharCode(bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]);
+    if (type === "gAMA" && len >= 4) {
+      const gamma = u32(bytes, off + 8);
+      // A gAMA chunk may accompany an sRGB profile; 45455 is the sRGB value.
+      if (gamma !== 45455) return "non-sRGB gamma";
+    } else if (type === "iCCP") return "embedded ICC profile";
+    else if (type === "tRNS") return "transparency metadata";
+    else if (type === "IDAT") break;
+    off += 12 + len;
+  }
+  // An explicit sRGB chunk or no colour metadata at all means sRGB levels.
+  return null;
+}
+
 /** Cheap header read: lets callers route a file without decoding pixels. */
 export function peekPngHeader(
   bytes: Uint8Array,

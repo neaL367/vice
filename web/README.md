@@ -54,8 +54,10 @@ A stale `next start` from an earlier session can still serve old chunks.
 - `app/` — PWA shell, manifest, service-worker registration.
 - `features/studio/` — the workspace: job state machine, controls, viewport.
 - `lib/` — engine wrapper (WASM, tiling, memory model), PNG I/O, EXIF, verify.
-  16-bit PNG samples are treated as sRGB; embedded ICC/gAMA profiles are not
-  applied (canvas remains the colour-managed fallback for 8-bit sources).
+  16-bit PNG samples are treated as sRGB; a file with non-sRGB gamma, an ICC
+  profile, or a transparency chunk is refused with a clear message instead of
+  having its colour silently shifted. 8-bit sources stay on the colour-managed
+  canvas path.
 - `workers/vice.worker.ts` — message protocol; one WASM core per worker.
 
 The studio also exposes an opt-in softness control for camera-blurred inputs:

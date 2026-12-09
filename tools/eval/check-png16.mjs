@@ -15,7 +15,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { encodePng16, decodePng, peekPngHeader } from "../../web/lib/png.ts";
+import { encodePng16, decodePng, peekPngHeader, pngColorProfileIssue } from "../../web/lib/png.ts";
 import { encodePrecisePng, toDisplayRgba } from "../../web/lib/precise.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -133,7 +133,16 @@ let exportMismatch = 0;
 for (let i = 0; i < out.length; i++) if (roundTrip.data[i] !== out[i]) exportMismatch++;
 const preview = toDisplayRgba({ samples: out, w: ow, h: oh, ch: 3 });
 
+// A non-sRGB gAMA chunk must be detected so the precise path can refuse the
+// file instead of silently shifting its colours.
+const badGamma = new Uint8Array(8 + 12 + 4);
+badGamma.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+new DataView(badGamma.buffer).setUint32(8, 4);
+badGamma.set([0x67, 0x41, 0x4d, 0x41], 12); // "gAMA"
+new DataView(badGamma.buffer).setUint32(16, 233000);
+
 const checks = [
+  ["non-sRGB gamma is detected", pngColorProfileIssue(badGamma) === "non-sRGB gamma"],
   ["corrupt IDAT is rejected by CRC", crcCaught],
   ["decode round trip", decodeMismatch === 0],
   ["engine rc", rc === 0],

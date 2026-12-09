@@ -7,7 +7,7 @@
 //
 // No React, no DOM beyond File/Blob: everything here is unit-testable.
 
-import { decodePng, encodePng16, peekPngHeader, type PngChannels } from "./png";
+import { decodePng, encodePng16, peekPngHeader, pngColorProfileIssue, type PngChannels } from "./png";
 
 export interface PreciseSource {
   w: number;
@@ -22,7 +22,8 @@ export interface PreciseSource {
  *  canvas. A real decode failure (truncated/oversized/corrupt) propagates:
  *  silently falling back would discard the low byte this path exists to keep. */
 export async function readPrecisePng(file: File): Promise<PreciseSource | null> {
-  const head = new Uint8Array(await file.slice(0, 40).arrayBuffer());
+  // Read enough of the header to see ancillary chunks before IDAT (ICC/gAMA).
+  const head = new Uint8Array(await file.slice(0, 131072).arrayBuffer());
   const hdr = peekPngHeader(head);
   if (!hdr || hdr.bitDepth !== 16) return null;
   // 2-channel gray+alpha: the engine/exporter surface is 1/3/4 only. The
@@ -31,6 +32,11 @@ export async function readPrecisePng(file: File): Promise<PreciseSource | null> 
   // Adam7 is only an encoder option; real files carry it. The decoder refuses
   // it, so route it to the colour-managed canvas path like gray+alpha.
   if (hdr.interlace !== 0) return null;
+  // Silently treating a colour-managed source as sRGB would shift its colours.
+  // Refuse the precise path with a reason the picker can show.
+  const profileIssue = pngColorProfileIssue(head);
+  if (profileIssue)
+    throw new Error(`16-bit PNG has ${profileIssue}; re-save it as sRGB without a colour profile.`);
   const img = await decodePng(await file.arrayBuffer());
   if (img.bitDepth !== 16) return null;
   return { w: img.w, h: img.h, ch: img.ch, samples: img.data as Uint16Array };
