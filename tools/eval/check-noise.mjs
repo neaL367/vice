@@ -24,8 +24,8 @@ const WASM = path.join(ROOT, "web/public/wasm/core.js");
 const CORPUS = path.join(HERE, "data/photos");
 
 const core = await (await import(pathToFileURL(WASM).href)).default();
-if (core._vice_abi_version() !== 10) {
-  console.error("ABI mismatch: got " + core._vice_abi_version() + ", want 10");
+if (core._vice_abi_version() !== 11) {
+  console.error("ABI mismatch: got " + core._vice_abi_version() + ", want 11");
   process.exit(1);
 }
 

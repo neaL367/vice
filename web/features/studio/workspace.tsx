@@ -10,7 +10,7 @@ import { verifyBlockSums, verifyBlockSums16 } from "../../lib/verify";
 import { epsFromIso, lookupIso } from "../../lib/exif";
 import { decodeFile, useStudioJob } from "./use-studio-job";
 import { useView } from "./use-view";
-import { eightXMaxSide, fitsEightX, ioForChannels, BURST_MAX_FRAMES } from "../../lib/engine";
+import { supportsEightX, ioForChannels, BURST_MAX_FRAMES } from "../../lib/engine";
 
 // Workspace owns job + view state. Layout pinning:
 // - the measured box fills the area; canvas never positions chrome;
@@ -64,7 +64,7 @@ export function Workspace() {
     // depth-aware input cap); the dock disables the button but the active state
     // would otherwise survive and be used by the next Upscale.
     const precise = lookupPreciseSource(image.data);
-    if (scale === 8 && !fitsEightX(image.w, image.h, precise ? ioForChannels(precise.ch) : undefined))
+    if (scale === 8 && !supportsEightX(image.w, image.h, precise ? ioForChannels(precise.ch) : undefined))
       setScale(2);
     setPickError(null);
     setBatchResults([]);
@@ -377,7 +377,6 @@ function ActiveWorkspace({
   // The 8× cap is depth-aware: 16-bit RGB/RGBA moves more bytes than RGBA8, so
   // the advertised 384px side can still exceed the byte ceiling.
   const preciseIo = preciseSrc ? ioForChannels(preciseSrc.ch) : undefined;
-  const eightXLimit = eightXMaxSide(preciseIo);
 
   // The guarantee, measured on the result the user is looking at. Noise-mode
   // results are expected to fail it (that path waives it), so the readout is
@@ -690,8 +689,7 @@ function ActiveWorkspace({
               ? `${job.output.w}×${job.output.h}`
               : `${input.w * scale}×${input.h * scale}`
           }
-          canUse8={fitsEightX(input.w, input.h, preciseIo)}
-          eightXLimit={eightXLimit}
+          canUse8={supportsEightX(input.w, input.h, preciseIo)}
           isBurst={framesN > 1}
           canRun={job.kind === "ready" || job.kind === "done" || job.kind === "error"}
           working={working}

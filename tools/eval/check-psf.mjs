@@ -26,7 +26,7 @@ const ITERS = Number(process.env.ITERS || 24);
 const SCALE = 2;
 
 const core = await (await import(pathToFileURL(WASM).href)).default();
-if (core._vice_abi_version() !== 10) {
+if (core._vice_abi_version() !== 11) {
   console.error("ABI mismatch: " + core._vice_abi_version());
   process.exit(1);
 }

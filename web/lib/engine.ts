@@ -40,7 +40,10 @@ const PEAK_PLANES_PER_HR_PIXEL: Record<number, number> = {
   2: 4,
   3: 8,
   4: 9.5,
-  8: 9.5,
+  // 8x stages hold three sets of scratch buffers; measured peak after scratch
+  // reuse is 741MB at 384px, so round up to 10 planes (~756MB) to keep the
+  // estimate conservative without losing the 384px whole-image cap.
+  8: 10,
 };
 
 // 8× carries its own input cap because the ceiling is quadratic in the side:
@@ -49,18 +52,24 @@ const PEAK_PLANES_PER_HR_PIXEL: Record<number, number> = {
 export const EIGHT_X_MAX_SIDE = 384;
 
 export function fitsEightX(w: number, h: number, io: IoShape = RGBA8_IO): boolean {
-  // Both the advertised geometry cap and the depth-aware admission model: a
-  // 384px 16-bit RGB image is inside the side cap but over the byte ceiling.
-  return Math.max(w, h) <= EIGHT_X_MAX_SIDE && estimatePeakBytes(w, h, 8, io) <= PEAK_CAP_BYTES;
+  // The measured byte model is authoritative; a narrow image (e.g. 385x24) can
+  // be far cheaper than a square one at the old 384px cap. Depth-aware I/O is
+  // included, so a 16-bit RGB image is refused earlier than an 8-bit one.
+  return estimatePeakBytes(w, h, 8, io) <= PEAK_CAP_BYTES;
 }
 
-/** Largest square side that fits the 8× ceiling for this I/O shape (for UI copy). */
+/** 8x is available when a whole run fits, or when one tiled lane fits. */
+export function supportsEightX(w: number, h: number, io: IoShape = RGBA8_IO): boolean {
+  return fitsEightX(w, h, io) || tiledPeakBytes(w, h, 8, io) <= PEAK_CAP_BYTES;
+}
+
+/** Largest square side that fits the 8× ceiling, whole or tiled (for UI copy). */
 export function eightXMaxSide(io: IoShape = RGBA8_IO): number {
   let lo = 1;
-  let hi = EIGHT_X_MAX_SIDE;
+  let hi = 4096;
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    if (estimatePeakBytes(mid, mid, 8, io) <= PEAK_CAP_BYTES) lo = mid;
+    if (supportsEightX(mid, mid, io)) lo = mid;
     else hi = mid - 1;
   }
   return lo;
@@ -108,16 +117,24 @@ export function ioForChannels(ch: number): IoShape {
 // GLOBAL channel clamp range, so tile results stitch exactly; only valid
 // regions are kept. Tiled scales are 2/3/4 (8× inputs are capped small).
 export const TILE = 512;
+// 8x stages 2->4->8 in float64; a 512px padded tile already exceeds the 768MB
+// ceiling at 8x. A smaller cell keeps one lane under the cap.
+export const TILE_8 = 256;
 export const HALO = 16;
 
-/** Padded tile side: the geometry a worker actually allocates for. */
+export function tileSize(scale: number): number {
+  return scale === 8 ? TILE_8 : TILE;
+}
+
+/** Padded tile side at the default scale: the geometry workers allocate. */
 export const PADDED_TILE = TILE + 2 * HALO;
 
 // Peak memory of ONE tiled worker, measured (tools/wasm/mem-check.mjs):
 // 544² RGBA at 2/3/4× grows 28 / 165 / 332 MB. The whole-image estimate is used
 // as the model here because a padded tile is, to the engine, just an image.
 function oneTilePeakBytes(scale: number, io: IoShape = RGBA8_IO): number {
-  return estimatePeakBytes(PADDED_TILE, PADDED_TILE, scale, io);
+  const padded = tileSize(scale) + 2 * HALO;
+  return estimatePeakBytes(padded, padded, scale, io);
 }
 
 /**
@@ -137,8 +154,9 @@ export function maxTilingLanes(
 }
 
 /** Tiles this geometry needs, given the studio's halo-overlapped grid. */
-export function tileCount(w: number, h: number): number {
-  return Math.ceil(w / TILE) * Math.ceil(h / TILE);
+export function tileCount(w: number, h: number, scale: number = 2): number {
+  const t = tileSize(scale);
+  return Math.ceil(w / t) * Math.ceil(h / t);
 }
 
 /**
@@ -154,7 +172,7 @@ export function tiledPeakBytes(
   scale: number,
   io: IoShape = RGBA8_IO,
 ): number {
-  return Math.min(tileCount(w, h), maxTilingLanes(scale, PEAK_CAP_BYTES, io)) * oneTilePeakBytes(scale, io);
+  return Math.min(tileCount(w, h, scale), maxTilingLanes(scale, PEAK_CAP_BYTES, io)) * oneTilePeakBytes(scale, io);
 }
 
 export function needsTiling(
@@ -163,7 +181,6 @@ export function needsTiling(
   scale: number,
   io: IoShape = RGBA8_IO,
 ): boolean {
-  if (scale === 8) return false;
   const whole = estimatePeakBytes(w, h, scale, io);
   const tiled = tiledPeakBytes(w, h, scale, io);
   // Tiling exists to make inputs tractable, not to split everything: tile when
@@ -214,7 +231,7 @@ async function loadCore(): Promise<ViceCore> {
   };
   const c = await mod.default();
   const abi: number = c._vice_abi_version();
-  if (abi !== 10) {
+  if (abi !== 11) {
     // A tab left open across a deploy can end up with an old bundle (cached
     // chunk) talking to a newer wasm. The reload guard belongs on the main
     // thread; this module runs in a Worker, where `window`, sessionStorage and
@@ -234,7 +251,7 @@ async function loadCore(): Promise<ViceCore> {
       self.postMessage({ type: "abiMismatch", abi });
     }
     throw new Error(
-      `Vice was updated in the background (wasm ABI ${abi}, this tab expects 10). Reload the page — a hard reload clears a stale service worker.`,
+      `Vice was updated in the background (wasm ABI ${abi}, this tab expects 11). Reload the page — a hard reload clears a stale service worker.`,
     );
   }
   // The main-thread worker factory owns the reload marker; tell it a load
@@ -251,7 +268,7 @@ export async function upscaleTile(
   pixels: Uint8ClampedArray,
   pw: number,
   ph: number,
-  scale: Exclude<Scale, 8>,
+  scale: Scale,
   ranges: Float64Array,
   vx0: number,
   vy0: number,
@@ -259,7 +276,7 @@ export async function upscaleTile(
   vy1: number,
   px0: number,
   py0: number,
-  /** When set, the tile runs the noise-tolerant ranged entry instead. */
+  /** When set, the tile runs the noise-tolerant ranged entry instead (8x has no noisy entry). */
   eps?: number,
 ): Promise<{ data: Uint8ClampedArray<ArrayBuffer>; validW: number; validH: number; residual: number }> {
   const c = await load();
@@ -285,10 +302,12 @@ export async function upscaleTile(
     for (let i = 0; i < 8; i++) view.setFloat64(i * 8, ranges[i], true);
 
     const rc: number =
-      eps === undefined
-        ? c._vice_upscale_ranged(pin, pw, ph, 4, scale, pout, prange)
-        // zeros for the shot parameters: the studio uses the scalar eps form
-        : c._vice_upscale_ranged_noisy(pin, pw, ph, 4, scale, pout, eps, prange, 0, 0, 0);
+      scale === 8
+        ? c._vice_upscale_ranged_progressive(pin, pw, ph, 4, scale, pout, prange)
+        : eps === undefined
+          ? c._vice_upscale_ranged(pin, pw, ph, 4, scale, pout, prange)
+          // zeros for the shot parameters: the studio uses the scalar eps form
+          : c._vice_upscale_ranged_noisy(pin, pw, ph, 4, scale, pout, eps, prange, 0, 0, 0);
     if (rc !== 0) throw new Error(`tile reconstruction failed: ${rc}`);
     const residual: number = c._vice_last_residual();
 
@@ -384,7 +403,7 @@ export async function upscaleImagePsf(
   input: Uint8ClampedArray,
   w: number,
   h: number,
-  scale: Exclude<Scale, 8>,
+  scale: Scale,
   sigma: number,
   iters = 24,
 ): Promise<UpscaleResult> {
@@ -491,7 +510,7 @@ export function tile16WithCore(
   samples: Uint16Array,
   pw: number,
   ph: number,
-  scale: Exclude<Scale, 8>,
+  scale: Scale,
   ranges: Float64Array,
   vx0: number,
   vy0: number,
@@ -501,6 +520,7 @@ export function tile16WithCore(
   py0: number,
   ch: 1 | 3 | 4,
 ): { data: Uint16Array; validW: number; validH: number; residual: number } {
+  if (scale === 8) throw new Error("16-bit tiled 8x is not supported (use whole-image)");
   if (samples.length !== pw * ph * ch) throw new Error("16-bit tile sample count mismatch");
   if (ranges.length < 8) throw new Error("tile range table must hold 8 doubles");
   if (vx1 <= vx0 || vy1 <= vy0 || vx0 < px0 || vy0 < py0 || vx1 > px0 + pw || vy1 > py0 + ph)
@@ -548,7 +568,7 @@ export async function upscaleTile16(
   samples: Uint16Array,
   pw: number,
   ph: number,
-  scale: Exclude<Scale, 8>,
+  scale: Scale,
   ranges: Float64Array,
   vx0: number,
   vy0: number,

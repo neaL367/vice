@@ -87,7 +87,7 @@ export type Tile16Msg = {
   pw: number;
   ph: number;
   ch: 1 | 3 | 4;
-  scale: Exclude<Scale, 8>;
+  scale: Scale;
   ranges: Float64Array;
   vx0: number;
   vy0: number;
@@ -104,7 +104,7 @@ export type TileMsg = {
   pixels: Uint8ClampedArray<ArrayBuffer>;
   pw: number;
   ph: number;
-  scale: Exclude<Scale, 8>;
+  scale: Scale;
   ranges: Float64Array;
   vx0: number;
   vy0: number;

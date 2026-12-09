@@ -187,7 +187,8 @@ export function useStudioJob() {
 
       if (precise && scale !== 8 && needsTiling(input.w, input.h, scale, preciseIo)) {
         done = await runTiled16(ctx, precise, input, scale, id, preciseIo);
-      } else if (scale !== 8 && !frames && !precise && needsTiling(input.w, input.h, scale)) {
+      } else if (!frames && !precise && !(scale === 8 && noisyEps) &&
+                 needsTiling(input.w, input.h, scale)) {
         done = await runTiled8(ctx, input, scale, id, noisyEps);
       } else {
         done = await runSingle(ctx, input, scale, id, frames, precise, noisyEps, psfSigma);

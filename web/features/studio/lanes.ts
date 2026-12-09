@@ -10,7 +10,7 @@
 // here leaves use-studio-job.ts to own job state and the worker lifecycle.
 
 import type { Scale, StudioImage } from "./model";
-import { HALO, maxTilingLanes, PEAK_CAP_BYTES, TILE, type IoShape } from "../../lib/engine";
+import { HALO, maxTilingLanes, PEAK_CAP_BYTES, TILE, tileSize, type IoShape } from "../../lib/engine";
 import type { PreciseSource } from "../../lib/precise";
 import {
   channelRanges8,
@@ -52,7 +52,7 @@ export interface LaneContext {
 
 interface TileJob8 {
   tileId: number;
-  scale: Exclude<Scale, 8>;
+  scale: Scale;
   bytesPerPixel: 4;
   pw: number;
   ph: number;
@@ -70,7 +70,7 @@ interface TileJob8 {
 export async function runTiled8(
   ctx: LaneContext,
   input: StudioImage,
-  scale: Exclude<Scale, 8>,
+  scale: Scale,
   id: number,
   noisyEps: number,
 ): Promise<WorkerDone> {
@@ -83,10 +83,11 @@ export async function runTiled8(
 
   const jobs: TileJob8[] = [];
   let tileId = 0;
-  for (let vy0 = 0; vy0 < h; vy0 += TILE) {
-    for (let vx0 = 0; vx0 < w; vx0 += TILE) {
-      const vx1 = Math.min(w, vx0 + TILE);
-      const vy1 = Math.min(h, vy0 + TILE);
+  const cell = tileSize(scale);
+  for (let vy0 = 0; vy0 < h; vy0 += cell) {
+    for (let vx0 = 0; vx0 < w; vx0 += cell) {
+      const vx1 = Math.min(w, vx0 + cell);
+      const vy1 = Math.min(h, vy0 + cell);
       const px0 = Math.max(0, vx0 - HALO);
       const py0 = Math.max(0, vy0 - HALO);
       const px1 = Math.min(w, vx1 + HALO);
@@ -179,7 +180,7 @@ export async function runTiled8(
 
 export interface TileJob16 {
   tileId: number;
-  scale: Exclude<Scale, 8>;
+  scale: Scale;
   bytesPerPixel: 1 | 3 | 4;
   pw: number;
   ph: number;
@@ -197,7 +198,7 @@ export async function runTiled16(
   ctx: LaneContext,
   precise: PreciseSource,
   input: StudioImage,
-  scale: Exclude<Scale, 8>,
+  scale: Scale,
   id: number,
   io?: IoShape,
 ): Promise<WorkerDone16> {

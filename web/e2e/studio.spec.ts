@@ -442,33 +442,33 @@ test("8x upscale works on small inputs", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-// Oversized inputs cannot select 8×: the button disables with guidance.
-test("8x disables on large inputs", async ({ page }) => {
+// A large input no longer disables 8x: it runs through 256px tiles with the
+// global clamp range, one lane under the 768MB ceiling.
+test("8x runs on large inputs through tiles", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("Upscale your image")).toBeVisible();
-  const photo = PHOTO;
-  await page.locator('input[type="file"]').first().setInputFiles(photo);
+  await page.locator('input[type="file"]').first().setInputFiles(PHOTO);
   const eight = page.getByRole("button", { name: "8×", exact: true });
-  await expect(eight).toBeDisabled();
-  await expect(eight).toHaveAttribute("title", /384px/);
+  await expect(eight).toBeEnabled();
+  await eight.click();
+  await page.getByRole("button", { name: "Upscale" }).click();
+  await expect(page.getByRole("progressbar")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 120_000 });
 });
 
-// The memory ceiling is measured, not guessed: an input just under the 8x cap
-// must actually run, and one just over it must be refused with guidance rather
-// than OOMing the tab. tools/wasm/mem-check.mjs pins the model; this pins the
-// user-visible consequence.
-test("8x cap reflects the measured memory ceiling", async ({ page }) => {
+// One pixel past the old 384px whole-image cap now routes to the tiled path.
+test("8x past the old whole-image cap still reconstructs", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("Upscale your image")).toBeVisible();
-  // One pixel past EIGHT_X_MAX_SIDE (384). makeBmp handles row padding.
   const buffer = makeBmp({ width: 385, height: 24, value: (x) => (x < 192 ? 0 : 255) });
   await page.locator('input[type="file"]').first().setInputFiles({
     name: "edge.bmp",
     mimeType: "image/bmp",
     buffer,
   });
-  await expect(page.getByRole("button", { name: "8×", exact: true })).toBeDisabled();
-  await expect(page.getByText(/8× needs an input ≤384px/)).toBeVisible();
+  await page.getByRole("button", { name: "8×", exact: true }).click();
+  await page.getByRole("button", { name: "Upscale" }).click();
+  await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 120_000 });
 });
 
 // Offline: after first load the service worker serves shell + WASM from

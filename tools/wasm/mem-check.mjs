@@ -13,6 +13,8 @@ import createCore from "../../web/public/wasm/core.js";
 import {
   EIGHT_X_MAX_SIDE,
   PADDED_TILE,
+  TILE_8,
+  tileSize,
   PEAK_CAP_BYTES,
   estimateBurstPeakBytes as ESTB,
   estimatePeakBytes as EST,
@@ -27,6 +29,7 @@ const CASES = [
   { label: "whole 4x", w: 384, h: 384, ch: 4, scale: 4 },
   { label: "8x max side", w: EIGHT_X_MAX_SIDE, h: EIGHT_X_MAX_SIDE, ch: 4, scale: 8 },
   { label: "8x gray", w: EIGHT_X_MAX_SIDE, h: EIGHT_X_MAX_SIDE, ch: 1, scale: 8 },
+  { label: "8x tiled cell", w: TILE_8 + 32, h: TILE_8 + 32, ch: 4, scale: 8 },
 ];
 
 let failed = 0;
@@ -68,10 +71,10 @@ for (const { label, w, h, ch, scale } of CASES) {
 // A tiled run peaks at lanes x one-tile growth, so the bound that matters is
 // maxTilingLanes(), not the per-tile number. Measure one padded tile through
 // the ranged entry and check the model against it.
-for (const scale of [2, 3, 4]) {
+for (const scale of [2, 3, 4, 8]) {
   const core = await createCore();
-  const w = PADDED_TILE;
-  const h = PADDED_TILE;
+  const w = tileSize(scale) + 2 * 16;
+  const h = w;
   const ch = 4;
   const px = new Uint8Array(w * h * ch).map((_, i) => (i * 37) & 255);
   // Before any allocation, as above: I/O counts toward the measured peak.
@@ -92,7 +95,9 @@ for (const scale of [2, 3, 4]) {
     dv.setFloat64(c * 2 * 8, lo, true);
     dv.setFloat64((c * 2 + 1) * 8, hi, true);
   }
-  const rc = core._vice_upscale_ranged(pin, w, h, ch, scale, pout, pr);
+  const rc = scale === 8
+    ? core._vice_upscale_ranged_progressive(pin, w, h, ch, scale, pout, pr)
+    : core._vice_upscale_ranged(pin, w, h, ch, scale, pout, pr);
   const grown = core.HEAPU8.length - before;
   core._free(pin);
   core._free(pout);
@@ -102,7 +107,7 @@ for (const scale of [2, 3, 4]) {
     failed++;
     continue;
   }
-  const perTile = EST(PADDED_TILE, PADDED_TILE, scale);
+  const perTile = EST(w, h, scale);
   const lanes = maxTilingLanes(scale);
   const ok = perTile >= grown && lanes * grown <= PEAK_CAP_BYTES;
   console.log(

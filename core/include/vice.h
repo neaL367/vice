@@ -16,7 +16,7 @@ extern "C" {
  * (each worker calls its own thread's functions).
  */
 
-#define VICE_ABI_VERSION 10u /* v10: adds tiled (ranged) noise tolerance */
+#define VICE_ABI_VERSION 11u /* v11: adds tiled progressive (4x/8x ranged staging) */
 #define VICE_ITERS 4
 
 unsigned vice_abi_version(void);
@@ -54,6 +54,12 @@ int vice_upscale_burst(const unsigned char* const* in, int n, int w, int h, int 
  * block quantization applies once at the final scale. Same return contract. */
 int vice_upscale_progressive(const unsigned char* in, int w, int h, int ch, int scale,
                              unsigned char* out);
+
+/* ABI v11: tiled progressive entry (scales 2, 4, 8). Same contract as
+ * vice_upscale_progressive except clamp_lo_hi supplies the GLOBAL per-channel
+ * 0..255 range so tiles reproduce the whole-image result bit-exactly. */
+int vice_upscale_ranged_progressive(const unsigned char* in, int w, int h, int ch, int scale,
+                                    unsigned char* out, const double* clamp_lo_hi);
 
 /* ABI v6: 16-bit reconstruction. Same contract as vice_upscale (ch = 1, 3 or 4;
  * scales 2, 3, 4, 8 — 4 and 8 staged) but samples are unsigned 16-bit, 0..65535,

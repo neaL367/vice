@@ -9,9 +9,10 @@
 // made tiled results differ from whole-image by one level despite a full halo.
 // Run: node tools/wasm/tiling-check.mjs
 import createCore from "../../web/public/wasm/core.js";
+import { tileSize } from "../../web/lib/engine.ts";
 
 const core = await createCore();
-const W = 600, H = 600, TILE = 512, HALO = 16;
+const W = 600, H = 600, HALO = 16;
 const inp = new Uint8Array(W * H * 4);
 for (let y = 0; y < H; y++)
   for (let x = 0; x < W; x++) {
@@ -41,7 +42,9 @@ function checkScale(S) {
   const pin = core._malloc(inp.length);
   core.HEAPU8.set(inp, pin);
   const pwhole = core._malloc(W * S * H * S * 4);
-  run(() => core._vice_upscale(pin, W, H, 4, S, pwhole));
+  run(() => S === 8
+    ? core._vice_upscale_progressive(pin, W, H, 4, S, pwhole)
+    : core._vice_upscale(pin, W, H, 4, S, pwhole));
   const whole = core.HEAPU8.slice(pwhole, pwhole + W * S * H * S * 4);
   core._free(pin);
   core._free(pwhole);
@@ -50,8 +53,9 @@ function checkScale(S) {
   // origin (bounds [0, 0, 512, 600]) and scheduled a zero-width tile.
   const OW = W * S;
   const stitched = new Uint8Array(W * S * H * S * 4);
+  const cell = tileSize(S);
   const bounds = [0];
-  for (let x = TILE; x < W; x += TILE) bounds.push(x);
+  for (let x = cell; x < W; x += cell) bounds.push(x);
   bounds.push(W);
   for (let cy = 0; cy < bounds.length - 1; cy++)
     for (let cx = 0; cx < bounds.length - 1; cx++) {
@@ -68,7 +72,9 @@ function checkScale(S) {
       const pr = core._malloc(64);
       const view = new DataView(core.HEAPU8.buffer, pr, 64);
       for (let i = 0; i < 8; i++) view.setFloat64(i * 8, ranges[i], true);
-      run(() => core._vice_upscale_ranged(pti, pw, ph, 4, S, pto, pr));
+      run(() => S === 8
+        ? core._vice_upscale_ranged_progressive(pti, pw, ph, 4, S, pto, pr)
+        : core._vice_upscale_ranged(pti, pw, ph, 4, S, pto, pr));
       const tb = core.HEAPU8.slice(pto, pto + pw * S * ph * S * 4);
       core._free(pti);
       core._free(pto);
@@ -100,7 +106,7 @@ function checkScale(S) {
 }
 
 let failed = false;
-for (const S of [2, 3, 4]) {
+for (const S of [2, 3, 4, 8]) {
   try {
     checkScale(S);
   } catch (e) {

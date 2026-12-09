@@ -167,7 +167,7 @@ function runKernel(radius, wf, bytes, lw, lh, s, ch) {
 const mod = await import(pathToFileURL(ENGINE).href);
 const core = await mod.default();
 const ABI = core._vice_abi_version();
-if (ABI !== 10) { console.error("WASM ABI mismatch: " + ABI + " (want 10)"); process.exit(1); }
+if (ABI !== 11) { console.error("WASM ABI mismatch: " + ABI + " (want 11)"); process.exit(1); }
 
 function upscale(bytes, lw, lh, ch, s) {
   const ow = lw * s, oh = lh * s;

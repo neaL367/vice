@@ -120,9 +120,11 @@ A single-surface comparison workspace:
 - **Measured memory ceiling.** The studio refuses a job by a byte model fitted to
   measured WASM heap growth, not by a guess: peak tracks float64 HR planes, so it
   depends on scale (≈2.5 / ≈5.7 / 8.7 / 9.1 measured planes per HR pixel at
-  2/3/4/8×; the admission model rounds up to 4 / 8 / 9.5 / 9.5) and
+  2/3/4/8×; the admission model rounds up to 4 / 8 / 9.5 / 10) and
   barely on channel count — 512² at 8× needs ~1.3 GB whether the image is RGBA or
-  grayscale. A 768 MB ceiling therefore caps 8× at 384 px on the long side;
+  grayscale. The 768 MB ceiling caps a **whole-image** 8× run at 384 px; larger
+  inputs use 256 px halo tiles through the ranged progressive entry, one lane
+  under the cap, so 8× is no longer gated by input size.
   `tools/wasm/mem-check.mjs` re-measures the model and fails if it under-counts.
 - **Control & cancellation:** Scale toggles (2×, 3×, 4×, 8×) with instant job
   cancellation to regain control on long runs. Batch mode processes multiple

@@ -26,7 +26,6 @@ export function Controls({
   inDims,
   outDims,
   canUse8,
-  eightXLimit,
   isBurst,
   canRun,
   working,
@@ -61,7 +60,6 @@ export function Controls({
   outDims: string;
   canUse8: boolean;
   /** Effective long-side cap for 8× at this sample depth (UI copy). */
-  eightXLimit: number;
   isBurst: boolean;
   canRun: boolean;
   working: boolean;
@@ -100,7 +98,7 @@ export function Controls({
                       ? "Burst fusion is 2× or 4× only"
                       : isBurst
                         ? "Burst fusion stops at 4×"
-                        : `8× needs an input ≤${eightXLimit}px on the long side`
+                        : "8× needs more working memory than this device allows — pick 4× or a smaller image"
                     : undefined
                 }
                 aria-pressed={scale === s}
@@ -299,7 +297,7 @@ export function Controls({
   ) : (
     canUse8 || (
       <p className="text-center text-[11.5px] text-[#6f6c66]">
-        8× needs an input ≤{eightXLimit}px on the long side — pick 4× or a smaller image
+        8× needs more working memory than this device allows — pick 4× or a smaller image
       </p>
     )
   )}

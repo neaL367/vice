@@ -548,6 +548,30 @@ int vice_upscale_progressive(const unsigned char* in, int w, int h, int ch, int 
   return 0;
 }
 
+// ABI v11: tiled progressive entry. Identical to vice_upscale_progressive
+// except the per-channel clamp range is caller-supplied (global byte units),
+// so tiles at 4x/8x stitch bit-exactly against a whole-image run.
+int vice_upscale_ranged_progressive(const unsigned char* in, int w, int h, int ch, int scale,
+                                    unsigned char* out, const double* clamp_lo_hi) {
+  if (!in || !out || !clamp_lo_hi || !dims_fit_int(w, h, scale) ||
+      (ch != 1 && ch != 3 && ch != 4) || (scale != 2 && scale != 4 && scale != 8))
+    return -1;
+  for (int c = 0; c < ch; c++)
+    if (!valid_range(clamp_lo_hi[(size_t)c * 2], clamp_lo_hi[(size_t)c * 2 + 1]) ||
+        clamp_lo_hi[(size_t)c * 2] < 0.0 || clamp_lo_hi[(size_t)c * 2 + 1] > 255.0)
+      return -1;
+  const int ow = w * scale;
+  double worst = 0.0;
+  std::vector<double> lr(static_cast<size_t>(w) * h);
+  for (int c = 0; c < ch; c++) {
+    for (int i = 0; i < w * h; i++) lr[(size_t)i] = in[(size_t)i * ch + c];
+    const double range[2] = {clamp_lo_hi[(size_t)c * 2], clamp_lo_hi[(size_t)c * 2 + 1]};
+    worst = std::max(worst, upscale_channel(lr, w, h, scale, out, ow, ch, c, range));
+  }
+  g_last_residual = worst;
+  return 0;
+}
+
 int vice_upscale_burst(const unsigned char* const* in, int n, int w, int h, int ch, int scale,
                        unsigned char* out, const double* shifts_or_null) {
   if (!in || !out || n < 1 || n > INT_MAX / 2 || !dims_fit_int(w, h, scale) ||
