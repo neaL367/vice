@@ -78,6 +78,23 @@ git commit -m "chore: update golden baselines for <reason>"
 replaces a Kodak file, the stored numbers stop being directly comparable. Treat
 a corpus change as a deliberate re-baseline (`--update`) and record why.
 
+## Native throughput probe
+
+`bench-native.mjs` times the release CLI instead of the WASM entry, so compiler
+and build-flag changes can be compared without a browser. It generates the same
+deterministic photo-like input for every run and reports the median wall time.
+
+```sh
+# Default: 1024x1024 RGB, scales 2 and 4, five runs each
+node tools/eval/bench-native.mjs
+
+# Compare an alternate build (for example, AVX2 disabled)
+VICE_CLI=.scratch/build-noavx/Release/vice_upscale.exe node tools/eval/bench-native.mjs
+
+# Smaller/longer runs
+node tools/eval/bench-native.mjs --size 512 --runs 9
+```
+
 ## Photo fidelity bench
 
 `run-golden.mjs` only proves the exact-sum constraint (every case is

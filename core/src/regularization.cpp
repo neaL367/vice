@@ -3,6 +3,9 @@
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
+#if defined(__wasm_simd128__)
+#include <wasm_simd128.h>
+#endif
 
 namespace vice {
 
@@ -108,7 +111,28 @@ void regularization_step(const std::vector<double>& x, int w, int h, const RegMa
   } else if (eta2 != 0.0) {
     const double two_eta2 = eta2 * 2.0;
     const size_t n = out.size();
-    for (size_t i = 0; i < n; i++) {
+    size_t i = 0;
+#if defined(__wasm_simd128__)
+    // Two independent outputs per vector. Every lane performs the same compare
+    // / subtract / multiply sequence as the scalar body, so the stored doubles
+    // are bit-identical; the branch that the scalar form leaves to prediction
+    // becomes masks. NaN falls through both compares to zero, as it does above.
+    const v128_t two = wasm_f64x2_splat(two_eta2);
+    const v128_t zero = wasm_f64x2_splat(0.0);
+    for (; i + 2 <= n; i += 2) {
+      const v128_t xv = wasm_v128_load(x.data() + i);
+      const v128_t hi = wasm_v128_load(m.hiHR.data() + i);
+      const v128_t lo = wasm_v128_load(m.loHR.data() + i);
+      const v128_t ve = wasm_v128_load(m.vEdge.data() + i);
+      const v128_t above = wasm_f64x2_gt(xv, hi);
+      const v128_t below = wasm_f64x2_lt(xv, lo);
+      v128_t over = wasm_v128_bitselect(wasm_f64x2_sub(xv, hi), zero, above);
+      over = wasm_v128_bitselect(wasm_f64x2_sub(xv, lo), over,
+                                 wasm_v128_andnot(below, above));
+      wasm_v128_store(out.data() + i, wasm_f64x2_mul(wasm_f64x2_mul(two, ve), over));
+    }
+#endif
+    for (; i < n; i++) {
       double over = 0.0;
       if (x[i] > m.hiHR[i])
         over = x[i] - m.hiHR[i];

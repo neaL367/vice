@@ -86,9 +86,12 @@ box projection) → integer-exact block quantization.
 - **Burst fusion.** Multi-frame sub-pixel registration with confidence gating,
   reconstructing a high-resolution frame from up to 8 low-light/burst captures.
 - **High-throughput 4K pipeline.** Zero-allocation IBP inner loop with precomputed
-  upsample plans, shared bilinear sampling in regularization maps, and an instant
+  upsample plans, shared bilinear sampling in regularization maps, WASM SIMD
+  (f64x2) on the vertical sampler and the regularization update, and an instant
   mathematical bypass for constant/alpha channels (saving 25% compute on RGBA
-  and 100% on flat tiles).
+  and 100% on flat tiles). The vector paths do each lane's arithmetic in the
+  scalar order, so output is bit-identical (characterization 12/12); measured
+  about 7–11% end-to-end faster at 2×/4×.
 - **Parallel multi-worker tiling.** Large inputs split into overlapping halo tiles;
   tiles are scheduled concurrently across a Web Worker pool scaling up to 8 CPU
   cores with real-time per-tile progress. Tiled output is bit-exact versus
@@ -180,6 +183,7 @@ cmake --build core/build --config Release
 ./core/build/Release/vice_tests.exe      # zero warnings, ALL PASS
 powershell -File core/wasm-build.ps1     # or bash core/wasm-build.sh (needs emsdk)
 node tools/wasm/smoke.mjs                # ABI + residual + exact block sums
+node tools/wasm/bench.mjs                # informational: median 2x/4x/8x wall time
 node tools/wasm/parity.mjs               # committed WASM vs native core (pixels + ABI)
 node tools/wasm/mem-check.mjs            # measured heap vs the engine's memory model
 node tools/wasm/tiling-check.mjs         # tiled-vs-whole agreement (bit-exact, inf dB)

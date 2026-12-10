@@ -2,6 +2,9 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#if defined(__wasm_simd128__)
+#include <wasm_simd128.h>
+#endif
 
 namespace vice {
 
@@ -173,7 +176,23 @@ void upsample_apply(const UpsamplePlan& plan, const std::vector<double>& src,
   for (int oy = 0; oy < oh; oy++) {
     const auto& span = plan.v_spans[oy];
     const size_t row_out = (size_t)oy * ow;
-    for (int x = 0; x < ow; x++) {
+    int x = 0;
+#if defined(__wasm_simd128__)
+    // Vectorise across output columns: every lane walks the same tap list in
+    // the same order with the same weights, so the accumulation and its
+    // rounding are unchanged. Source rows are contiguous at this stage, so
+    // this is a pair of aligned-enough loads and a multiply-add per tap.
+    for (; x + 2 <= ow; x += 2) {
+      v128_t acc = wasm_f64x2_splat(0.0);
+      for (int t = 0; t < span.count; t++) {
+        const double* src = horiz_buf.data() + (size_t)span.taps[t].idx * ow + x;
+        acc = wasm_f64x2_add(
+            acc, wasm_f64x2_mul(wasm_v128_load(src), wasm_f64x2_splat(span.taps[t].wt)));
+      }
+      wasm_v128_store(out.data() + row_out + x, acc);
+    }
+#endif
+    for (; x < ow; x++) {
       double acc = 0.0;
       for (int t = 0; t < span.count; t++) {
         acc += horiz_buf[(size_t)span.taps[t].idx * ow + x] * span.taps[t].wt;
