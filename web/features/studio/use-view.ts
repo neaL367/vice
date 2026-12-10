@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { StudioImage } from "./model";
+import type { StudioImage } from "../../domain/model";
 import {
   calculateFit,
   calculateRect,

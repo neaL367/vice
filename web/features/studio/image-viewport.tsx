@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import type { StudioImage } from "./model";
-import { hasAlpha } from "./model";
+import type { StudioImage } from "../../domain/model";
+import { hasAlpha } from "../../domain/model";
 import { calculateClip, type Rect } from "./geometry";
 import { requestDiffRgba } from "../../lib/diff-client";
 

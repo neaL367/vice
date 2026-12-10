@@ -1,6 +1,6 @@
 "use client";
 
-import type { ExportFormat, Scale } from "./model";
+import type { ExportFormat, Scale } from "../../domain/model";
 import { epsFromIso } from "../../lib/exif";
 
 // One bottom dock: scale · dims · upscale · download · new image.

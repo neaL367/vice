@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import type { Job, PreciseResult, Scale, StudioImage } from "./model";
+import type { Job, PreciseResult, Scale, StudioImage } from "../../domain/model";
 import {
   runSingle,
   runTiled16,
@@ -10,7 +10,7 @@ import {
   type WorkerDone,
   type WorkerDone16,
 } from "./lanes";
-import { needsTiling, estimatePeakBytes, estimateBurstPeakBytes, WORKER_RECYCLE_BYTES, ioForChannels } from "../../lib/engine";
+import { needsTiling, estimatePeakBytes, estimateBurstPeakBytes, WORKER_RECYCLE_BYTES, ioForChannels } from "../../engine/memory";
 import {
   lookupPreciseSource,
   readPrecisePng,

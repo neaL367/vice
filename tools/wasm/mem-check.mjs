@@ -12,15 +12,13 @@ import createCore from "../../web/public/wasm/core.js";
 // measurement, so the constants must move with the engine.
 import {
   EIGHT_X_MAX_SIDE,
-  PADDED_TILE,
-  TILE_8,
-  tileSize,
   PEAK_CAP_BYTES,
   estimateBurstPeakBytes as ESTB,
   estimatePeakBytes as EST,
   maxTilingLanes,
   tiledPeakBytes,
-} from "../../web/lib/engine.ts";
+} from "../../web/engine/memory.ts";
+import { PADDED_TILE, TILE_8, tileSize } from "../../web/engine/tiling.ts";
 
 // Cases the studio must be able to serve, sized at and below each lane's limit.
 const CASES = [

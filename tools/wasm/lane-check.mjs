@@ -13,20 +13,22 @@
 //
 // Run: node tools/wasm/lane-check.mjs
 import {
-  HALO,
-  PADDED_TILE,
   PEAK_CAP_BYTES,
-  TILE,
-  TILE_8,
   estimatePeakBytes,
   fitsEightX,
   maxTilingLanes,
   needsTiling,
   supportsEightX,
+  tiledPeakBytes,
+} from "../../web/engine/memory.ts";
+import {
+  HALO,
+  PADDED_TILE,
+  TILE,
+  TILE_8,
   tileCount,
   tileSize,
-  tiledPeakBytes,
-} from "../../web/lib/engine.ts";
+} from "../../web/engine/tiling.ts";
 
 let failed = 0;
 function check(ok, message) {

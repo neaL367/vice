@@ -1,0 +1,62 @@
+{
+  "exact-2x-rgb": {
+    "rc": 0,
+    "hash": "15ec1f44ad79e600db007057f44a0c86",
+    "residual": 0
+  },
+  "exact-3x-gray": {
+    "rc": 0,
+    "hash": "9744169d9867261d32fcf9149d9133d9",
+    "residual": 0
+  },
+  "exact-4x-rgba": {
+    "rc": 0,
+    "hash": "9495b723281e590d51d33a5f5681f343",
+    "residual": 0
+  },
+  "progressive-8x-rgb": {
+    "rc": 0,
+    "hash": "a6fac66fff0e459baee367bc9ec43349",
+    "residual": 0
+  },
+  "ranged-2x-tile": {
+    "rc": 0,
+    "hash": "5ebc650f7a2d7d701d6bd0d2dc899ecf",
+    "residual": 0
+  },
+  "ranged-progressive-8x-tile": {
+    "rc": 0,
+    "hash": "f4df2c0cfce7447049cbd0180dbda5ce",
+    "residual": 0
+  },
+  "u16-2x-rgb": {
+    "rc": 0,
+    "hash": "1e5f27c4be94312478a2ff4fb4657ea8",
+    "residual": 0
+  },
+  "ranged-u16-3x-tile": {
+    "rc": 0,
+    "hash": "fdad2bd3736df9bd650c638e68856d2e",
+    "residual": 0
+  },
+  "noisy-2x": {
+    "rc": 0,
+    "hash": "83b16258ddcdc0e70d750bbe5201ff0b",
+    "residual": 2.712175402689
+  },
+  "ranged-noisy-2x-tile": {
+    "rc": 0,
+    "hash": "419cbd8e02a5e749d79ee61dcd6df9a8",
+    "residual": 2.763667424793
+  },
+  "psf-2x-s045": {
+    "rc": 0,
+    "hash": "b4628237b54b16a468b6c469b8fe16c5",
+    "residual": 10.320995510751
+  },
+  "burst-2x-3frames": {
+    "rc": 0,
+    "hash": "c2921431847f3572997de5f3f9761ec4",
+    "residual": 0
+  }
+}

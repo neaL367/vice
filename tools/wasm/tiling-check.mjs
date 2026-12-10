@@ -9,7 +9,7 @@
 // made tiled results differ from whole-image by one level despite a full halo.
 // Run: node tools/wasm/tiling-check.mjs
 import createCore from "../../web/public/wasm/core.js";
-import { tileSize } from "../../web/lib/engine.ts";
+import { tileSize } from "../../web/engine/tiling.ts";
 
 const core = await createCore();
 const W = 600, H = 600, HALO = 16;

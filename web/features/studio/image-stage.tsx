@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { StudioImage } from "./model";
+import type { StudioImage } from "../../domain/model";
 import { ComparisonViewport } from "./image-viewport";
 import { fractionFromViewportX } from "./geometry";
 import type { Rect } from "./geometry";

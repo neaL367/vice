@@ -11,7 +11,7 @@ import {
   upscaleTile16,
 } from "../lib/engine";
 import { computeDiffRgba } from "../lib/diff";
-import type { Scale } from "../features/studio/model";
+import type { Scale } from "../domain/model";
 
 export type DiffRequest = {
   type: "diff";

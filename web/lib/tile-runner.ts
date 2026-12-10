@@ -16,40 +16,6 @@
 //     in flight while the tile is recomputed elsewhere)
 //   - progress reporting
 
-/** Per-channel [lo, hi] in 8-bit sample units, the shape the ranged ABI wants. */
-export function channelRanges8(data: Uint8ClampedArray, ch: number): Float64Array {
-  const ranges = new Float64Array(8);
-  for (let c = 0; c < ch; c++) {
-    let lo = 255;
-    let hi = 0;
-    for (let i = c; i < data.length; i += ch) {
-      const v = data[i];
-      if (v < lo) lo = v;
-      if (v > hi) hi = v;
-    }
-    ranges[c * 2] = lo;
-    ranges[c * 2 + 1] = hi;
-  }
-  return ranges;
-}
-
-/** Same, in 16-bit sample units. */
-export function channelRanges16(samples: Uint16Array, ch: number): Float64Array {
-  const ranges = new Float64Array(8);
-  for (let c = 0; c < ch; c++) {
-    let lo = 65535;
-    let hi = 0;
-    for (let i = c; i < samples.length; i += ch) {
-      const v = samples[i];
-      if (v < lo) lo = v;
-      if (v > hi) hi = v;
-    }
-    ranges[c * 2] = lo;
-    ranges[c * 2 + 1] = hi;
-  }
-  return ranges;
-}
-
 export interface TileGeometry {
   tileId: number;
   /** Output scale of this run (reply dimensions are source px × scale). */

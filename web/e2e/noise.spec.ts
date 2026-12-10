@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeGrayPng } from "./fixtures/png";
-import { needsTiling } from "../lib/engine";
+import { needsTiling } from "../engine/memory";
 
 // This package is ESM ("type": "module"), so __dirname does not exist here.
 const HERE = path.dirname(fileURLToPath(import.meta.url));

@@ -1,15 +1,23 @@
-// Shared studio model: one job lifecycle, pixels cross once per transition.
+// Domain model: the vocabulary every layer shares.
+//
+// This module depends on nothing. The engine, the application layer and the UI
+// all import these types; nothing here may import UI, React, DOM, or the WASM
+// bindings. Keeping the types here is what lets the engine stop importing
+// `features/studio/model` (a library depending on a feature was the layer
+// inversion the architecture review found).
 
 export type Scale = 2 | 3 | 4 | 8;
 export type ExportFormat = "png" | "webp" | "avif" | "jpeg";
 
-/** 16-bit reconstruction kept at full depth for export. */
+/** A reconstructed plane at full depth (16-bit), kept for export. */
 export interface PreciseResult {
   samples: Uint16Array;
   w: number;
   h: number;
   ch: 1 | 3 | 4;
 }
+
+/** An 8-bit RGBA display/reconstruction image. */
 export interface StudioImage {
   data: Uint8ClampedArray<ArrayBuffer>;
   w: number;

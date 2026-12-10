@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { encodePng16 } from "../lib/png";
-import { ioForChannels, needsTiling } from "../lib/engine";
+import { ioForChannels, needsTiling } from "../engine/memory";
 
 function crc32(buf: Buffer): number {
   let c = 0xffffffff;

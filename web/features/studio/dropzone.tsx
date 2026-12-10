@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { StudioImage } from "./model";
+import type { StudioImage } from "../../domain/model";
 import { decodeFile } from "./use-studio-job";
 
 // Empty state: one surface for drop, browse, keyboard. Page-wide paste is

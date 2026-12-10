@@ -4,13 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { Controls } from "./controls";
 import { Dropzone } from "./dropzone";
 import { ImageStage } from "./image-stage";
-import { hasAlpha, type ExportFormat, type PreciseResult, type Scale, type StudioImage } from "./model";
+import { hasAlpha, type ExportFormat, type PreciseResult, type Scale, type StudioImage } from "../../domain/model";
 import { encodePrecisePng, lookupPreciseSource, preciseExportName } from "../../lib/precise";
 import { verifyBlockSums, verifyBlockSums16 } from "../../lib/verify";
 import { epsFromIso, lookupIso } from "../../lib/exif";
 import { decodeFile, useStudioJob } from "./use-studio-job";
 import { useView } from "./use-view";
-import { supportsEightX, ioForChannels, BURST_MAX_FRAMES } from "../../lib/engine";
+import { supportsEightX, ioForChannels, BURST_MAX_FRAMES } from "../../engine/memory";
 
 // Workspace owns job + view state. Layout pinning:
 // - the measured box fills the area; canvas never positions chrome;
