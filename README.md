@@ -150,15 +150,15 @@ Lanczos-3 init
 ## The studio
 
 - **Input:** drag & drop single images or bursts, browse, or paste (`Ctrl+V`).
-- **Verify, on your own result:** one click checks every output block and
-  reports `exact · N blocks`. On the noisy path it reports the deviation
-  (`N/M off · max X`) because the guarantee is waived on purpose.
+- **Verify, on your own result:** the result reports its guarantee
+  automatically: `exact · N blocks`, or `N/M off · max X` on the paths that
+  waive block sums.
 - **Compare:** split/diff view, zoom and pan with high-DPI canvas rendering.
-- **Batch:** sequential multi-file upscale with a result tray and per-file
-  download.
-- **Export:** PNG, WebP (~70% smaller), AVIF, JPEG (alpha compositing). The
-  filename reflects the bytes the browser actually produced, so an unsupported
-  encoder degrades to PNG honestly.
+- **Batch:** sequential multi-file upscale with a bottom result strip and
+  per-file download.
+- **Export:** PNG, WebP (~70% smaller), AVIF, JPEG (alpha compositing), with a
+  quality control for lossy formats. The filename reflects the bytes the
+  browser actually produced, so an unsupported encoder degrades to PNG honestly.
 - **PWA:** offline after first load, installable, no telemetry.
 
 ## Quick start

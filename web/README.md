@@ -55,7 +55,7 @@ A stale `next start` from an earlier session can still serve old chunks.
 - `app/` — PWA shell, manifest, service-worker registration.
 - `domain/` — shared vocabulary: image/job types and policies; imports nothing.
 - `application/` — the workspace session: job lifecycle, options, batch, typed errors.
-- `features/studio/` — React components: workspace, dock, viewport, dropzone.
+- `features/studio/` — React components: workspace, top bar, command bar, viewport, dropzone, export dialog.
 - `platform/` — decode/export adapters: canvas + 16-bit PNG, EXIF metadata, encoders.
 - `lib/` — codecs and pure helpers: PNG, EXIF parsing, 16-bit samples, verify, diff.
   16-bit PNG samples are treated as sRGB; a file with non-sRGB gamma, an ICC
@@ -64,6 +64,22 @@ A stale `next start` from an earlier session can still serve old chunks.
   full-depth samples before preview, reconstruction and export. 8-bit sources
   stay on the colour-managed canvas path.
 - `engine/` — facade (plan/execute), memory model, tiling, worker + protocol, WASM bindings.
+
+## UI system
+
+- **Theme:** light neutral chrome (`#fafaf9` / `#ffffff`) around a color-neutral
+  dark image stage (`#111113`). Tokens live in `app/globals.css`; the canvas
+  never carries the chrome color.
+- **Type and rhythm:** Inter; 11/12/13/14/16/20px roles; 4px spacing; 4/6/8px
+  radii; 1px rules. No gradients, blur, or chrome shadows.
+- **One primary action per state:** Upscale before a result, Export after it,
+  Cancel while working. Advanced and Export are progressive-disclosure
+  surfaces, never part of the default dock.
+- **Feedback:** real tile count and percentage when the engine reports them;
+  an indeterminate line plus elapsed time when it does not. No fake numbers.
+- **Accessibility:** visible focus rings, dialogs trap focus and close on
+  Escape, the canvas is a keyboard slider, and every icon-only control has a
+  label. The drop target contains no nested interactive controls.
 
 With **Batch** on, dropping multiple files upscales them one at a time (instead
 of fusing them as a burst) and keeps each result in a tray with its own

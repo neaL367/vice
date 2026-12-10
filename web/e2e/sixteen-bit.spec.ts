@@ -66,8 +66,9 @@ test("16-bit PNG keeps its depth through the studio", async ({ page }) => {
   await page.getByRole("button", { name: "Upscale" }).click();
   await expect(page.getByText("16-bit", { exact: true })).toBeVisible({ timeout: 90_000 });
 
+  await page.getByRole("button", { name: "Export" }).click();
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: /Download PNG/i }).click();
+  await page.getByRole("button", { name: "Download PNG" }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/-16bit\.png$/);
 
@@ -125,8 +126,7 @@ test("16-bit source wider than a tile reconstructs through the tiled lane", asyn
   });
   expect(dims).toEqual({ w: w * 2, h: h * 2 });
 
-  // Verify runs against the 16-bit samples, and every block must be exact.
-  await page.getByRole("button", { name: "Verify block sums" }).click();
+  // Automatic 16-bit guarantee readout: every block must be exact.
   await expect(page.getByText(/exact · [\d,]+ blocks/)).toBeVisible({ timeout: 60_000 });
 
   expect(errors).toEqual([]);
@@ -166,14 +166,14 @@ test("16-bit grayscale tiles and keeps its depth", async ({ page }) => {
 
   // The download must stay 16-bit AND single-channel: a gray source that
   // silently became RGB/RGBA would still pass the badge check above.
+  await page.getByRole("button", { name: "Export" }).click();
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: /Download PNG/i }).click();
+  await page.getByRole("button", { name: "Download PNG" }).click();
   const download = await downloadPromise;
   const bytes = fs.readFileSync((await download.path())!);
   expect(bytes[24]).toBe(16); // bit depth
   expect(bytes[25]).toBe(0); // colour type 0 = grayscale
 
-  await page.getByRole("button", { name: "Verify block sums" }).click();
   await expect(page.getByText(/exact · [\d,]+ blocks/)).toBeVisible({ timeout: 60_000 });
   expect(errors).toEqual([]);
 });

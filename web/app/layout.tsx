@@ -13,8 +13,8 @@ const sans = Inter({
 export const ensureStatic = "navigation";
 
 export const viewport: Viewport = {
-  themeColor: "#171512",
-  colorScheme: "dark",
+  themeColor: "#fafaf9",
+  colorScheme: "light",
 };
 
 export const metadata: Metadata = {

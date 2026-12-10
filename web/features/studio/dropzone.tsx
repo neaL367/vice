@@ -2,10 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-// Empty state: one surface for drop, browse, keyboard. Every entry point hands
-// RAW files to the session, which owns filtering, decoding and the burst/batch
-// policy. The dropzone only tracks presentation state (drag depth, reading).
-// Page-wide paste is owned by Workspace (exactly one listener).
+// Empty state: one drop target, one file picker, one import-mode control.
+// Every entry point hands RAW files to the session, which owns filtering,
+// decoding and the burst/batch policy. The dropzone owns presentation only.
 export function Dropzone({
   onFiles,
   pickError,
@@ -40,26 +39,14 @@ export function Dropzone({
   }, []);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {/* Slim brand bar */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#2a2724] bg-[#0e0d0c]/90 px-4 backdrop-blur sm:px-6">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#f5f4f0] text-[14px] font-semibold text-[#0e0d0c]">
-            V
-          </div>
-          <span className="text-[15px] font-semibold tracking-tight text-[#f5f4f0]">Vice</span>
-          <span className="hidden rounded-full border border-[#2a2724] bg-[#171512] px-2 py-0.5 text-[11px] font-medium text-[#a8a29e] sm:block">
-            On-device · No uploads
-          </span>
-        </div>
-        <p className="hidden text-[12px] text-[#6f6c66] md:block">
-          Deterministic enlargement, 2×–8×
-        </p>
+    <div className="flex min-h-0 flex-1 flex-col bg-bg">
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-line px-4">
+        <span className="text-[13px] font-semibold tracking-tight text-ink">Vice</span>
+        <span className="text-[12px] text-muted">On-device · no uploads</span>
       </header>
 
       <div
-        className="vx-rise flex flex-1 cursor-pointer flex-col items-center justify-center px-4 py-10 outline-none sm:px-6"
-        data-enter="true"
+        className="flex flex-1 flex-col items-center justify-center px-4 py-8"
         onDragEnter={(e) => {
           e.preventDefault();
           depth.current++;
@@ -76,144 +63,77 @@ export function Dropzone({
           setOver(false);
           void handle([...(e.dataTransfer.files ?? [])]);
         }}
-        tabIndex={0}
-        role="button"
-        aria-label="Drop an image or choose a file"
-        aria-busy={reading}
-        onClick={() => {
-          if (!reading) fileRef.current?.click();
-        }}
-        onKeyDown={(e) => {
-          if ((e.key === "Enter" || e.key === " ") && !reading)
-            fileRef.current?.click();
-        }}
       >
-        <div
-          data-over={over}
-          className="vx-drop w-full max-w-[560px] rounded-3xl bg-[#171512] px-6 py-10 text-center shadow-[0_24px_64px_-24px_rgba(0,0,0,0.8)] sm:px-10"
+        <button
+          type="button"
+          aria-label="Drop an image or choose a file"
+          aria-busy={reading}
+          disabled={reading}
+          onClick={() => fileRef.current?.click()}
+          className={`flex min-h-[240px] w-full max-w-[640px] cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-6 py-10 text-center transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg ${
+            over
+              ? "border-accent bg-blue-50/50"
+              : "border-zinc-400 bg-surface hover:border-zinc-500 hover:bg-surface-2/40"
+          }`}
         >
-          <div className="mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-white/[0.06] text-[#f5f4f0]">
-            {reading ? (
-              <span className="vx-spinner" aria-hidden="true" />
-            ) : (
-              <svg
-                width="22"
-                height="22"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M12 16V4" />
-                <path d="m7 9 5-5 5 5" />
-                <path d="M4 20h16" />
-              </svg>
-            )}
-          </div>
-
-          <h1 className="text-[26px] font-semibold tracking-tight text-[#f5f4f0] sm:text-[30px]">
-            {reading ? "Reading…" : "Upscale your image"}
-          </h1>
-          <p
-            className={`mt-2 text-[14px] leading-relaxed ${over ? "text-[#f5f4f0]" : "text-[#a8a29e]"}`}
-          >
-            {over
-              ? "Let go to begin"
-              : reading
-                ? "Decoding pixels…"
-                : "Drop an image anywhere, paste it, or choose a file"}
+          <p className="text-[16px] font-semibold tracking-tight text-ink">
+            {reading ? "Reading…" : over ? "Drop to begin" : "Upscale your image"}
           </p>
+          <p className="mt-1.5 text-[13px] text-muted">
+            {reading
+              ? "Decoding pixels…"
+              : "Drop an image anywhere, paste with Ctrl+V, or choose a file."}
+          </p>
+          <span className="mt-5 inline-flex h-8 items-center rounded-md bg-ink px-3 text-[13px] font-medium text-white">
+            {reading ? "Working…" : "Choose image"}
+          </span>
+          <p className="mt-4 text-[11px] tracking-[0.04em] text-faint">PNG · JPEG · WEBP · AVIF</p>
+        </button>
 
-          <div className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row">
-            <span className="inline-flex min-h-[40px] items-center rounded-full bg-[#f5f4f0] px-6 text-[14px] font-medium text-[#0e0d0c]">
-              {reading ? "Working…" : "Choose image"}
-            </span>
-            <span className="text-[13px] text-[#6f6c66]">
-              or drag & drop · Ctrl+V to paste
-            </span>
+        <div className="mt-5 flex w-full max-w-[640px] items-start justify-between gap-4">
+          <div>
+            <p className="text-[12px] font-medium text-ink">Batch files</p>
+            <p id="batch-mode-description" className="mt-0.5 max-w-sm text-[11px] leading-4 text-faint">
+              Process multiple files separately instead of fusing them as a burst.
+            </p>
           </div>
-
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-1.5">
-            {["PNG", "JPEG", "WEBP", "AVIF", "BMP"].map((f) => (
-              <span
-                key={f}
-                className="rounded-full bg-white/[0.05] px-2.5 py-1 font-mono text-[11px] text-[#a8a29e]"
-              >
-                {f}
-              </span>
-            ))}
-          </div>
-
           <button
             type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setBatchMode(!batchMode);
-            }}
-            aria-pressed={batchMode}
             aria-label={batchMode ? "Batch on" : "Batch off"}
-            title="Batch: upscale each dropped file separately instead of fusing them as a burst"
-            className={`mt-5 inline-flex min-h-[30px] items-center gap-2 rounded-full px-3 text-[12.5px] font-medium ${
-              batchMode ? "bg-[#f5f4f0] text-[#0e0d0c]" : "text-[#a8a29e] hover:bg-white/[0.06]"
+            aria-describedby="batch-mode-description"
+            aria-pressed={batchMode}
+            title="Batch: process multiple files one at a time instead of fusing them as a burst"
+            onClick={() => setBatchMode(!batchMode)}
+            className={`relative mt-0.5 inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg ${
+              batchMode ? "bg-ink" : "bg-line-strong"
             }`}
           >
-            Batch
+            <span
+              className={`absolute h-3 w-3 rounded-full bg-white transition-transform ${
+                batchMode ? "translate-x-3.5" : "translate-x-0.5"
+              }`}
+            />
           </button>
-
-          {pickError && (
-            <p role="alert" className="mt-4 text-[13px] font-medium text-[#ff9d94]">
-              {pickError}
-            </p>
-          )}
         </div>
 
-        {/* The whole flow in one glance */}
-        <ol
-          className="mt-6 flex flex-col items-center gap-1.5 text-[13px] text-[#a8a29e] sm:flex-row sm:gap-5"
-          aria-label="How it works"
-        >
-          {[
-            ["1", "Drop an image"],
-            ["2", "Pick 2×–8×"],
-            ["3", "Drag to compare"],
-          ].map(([n, label], i) => (
-            <li key={n} className="flex items-center gap-2">
-              {i > 0 && (
-                <span aria-hidden="true" className="mr-3 hidden text-[#3a3632] sm:block">
-                  →
-                </span>
-              )}
-              <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#f5f4f0] font-mono text-[11px] text-[#0e0d0c]">
-                {n}
-              </span>
-              {label}
-            </li>
-          ))}
-        </ol>
-        <p className="mt-3 max-w-sm text-center text-[12px] leading-relaxed text-[#6f6c66]">
-          Runs fully on your device — no uploads, no AI. Images over 2048px are
-          fitted down first.
-        </p>
+        {pickError && (
+          <p role="alert" className="mt-4 text-[12px] font-medium text-danger">
+            {pickError}
+          </p>
+        )}
+
+        <p className="mt-8 text-[11px] text-faint">2×–8× · exact block sums · files never leave this device</p>
 
         <input
           ref={fileRef}
           type="file"
           accept="image/*"
           multiple
-          // Visually hidden but RENDERED: programmatic .click() on display:none
-          // inputs is flaky (dialog sometimes never opens). sr-only keeps it
-          // in layout so the browser honors the user gesture.
           className="sr-only"
-          // Without this the input's click bubbles to the dropzone's onClick,
-          // which calls input.click() again (picker recursion).
-          onClick={(e) => e.stopPropagation()}
           onChange={(e) => {
-            const fs = [...(e.target.files ?? [])];
+            const files = [...(e.target.files ?? [])];
             e.target.value = "";
-            void handle(fs);
+            void handle(files);
           }}
         />
       </div>

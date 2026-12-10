@@ -14,6 +14,8 @@ export interface ExportRequest {
   name: string;
   scale: number;
   format: ExportFormat;
+  /** Lossy formats only, 0..1. Falls back to the per-format default. */
+  quality?: number;
   /** JPEG only: background used to flatten transparency. */
   jpegBg: "white" | "black";
 }
@@ -41,6 +43,7 @@ function anchorDownload(url: string, filename: string): void {
 export async function exportImage(req: ExportRequest): Promise<void> {
   const { image, depth16, name, scale, format, jpegBg } = req;
   const mime = MIME[format];
+  const quality = req.quality ?? QUALITY[format];
 
   // 16-bit sources export at full depth; the canvas path would quantise them to
   // 8 bits. PNG only — WebP/JPEG have no 16-bit form.
@@ -71,13 +74,13 @@ export async function exportImage(req: ExportRequest): Promise<void> {
   if (typeof OffscreenCanvas === "function") {
     const stage = new OffscreenCanvas(image.w, image.h);
     paint(stage.getContext("2d")!);
-    blob = await stage.convertToBlob({ type: mime, quality: QUALITY[format] });
+    blob = await stage.convertToBlob({ type: mime, quality });
   } else {
     const canvas = document.createElement("canvas");
     canvas.width = image.w;
     canvas.height = image.h;
     paint(canvas.getContext("2d")!);
-    blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mime, QUALITY[format]));
+    blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mime, quality));
   }
   if (!blob) {
     throw new ViceError(

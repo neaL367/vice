@@ -271,7 +271,7 @@ test("divider grip drags while zoomed; pan stays clamped", async ({ page }) => {
     if ((await inputWidth()) > 1200) break;
   }
   await expect.poll(inputWidth, { timeout: 5000 }).toBeGreaterThan(1200);
-  const grip = page.locator('[aria-hidden="true"] > div:has-text("⟷")').first();
+  const grip = page.getByTestId("divider-grip");
   const box = await grip.boundingBox();
   if (!box) throw new Error("grip not found");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -326,8 +326,9 @@ test("zoom out returns to center; download is full-res output", async ({ page })
   expect(Math.abs(c1.dx)).toBeLessThan(3);
 
   // Download delivers full-resolution bytes under the right name.
+  await page.getByRole("button", { name: "Export" }).click();
   const dl = page.waitForEvent("download");
-  await page.getByRole("button", { name: /^Download/ }).click();
+  await page.getByRole("button", { name: "Download PNG" }).click();
   const download = await dl;
   expect(download.suggestedFilename()).toMatch(/vice-e2e-landscape-2x\.png$/);
   const filePath = await download.path();
@@ -579,7 +580,7 @@ test("divider hint shows until first drag", async ({ page }) => {
 
   const hint = page.getByText("Drag to compare", { exact: true });
   await expect(hint).toBeVisible();
-  const grip = page.locator('[aria-hidden="true"] > div:has-text("⟷")').first();
+  const grip = page.getByTestId("divider-grip");
   const box = await grip.boundingBox();
   if (!box) throw new Error("grip not found");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -767,9 +768,8 @@ test("verify shows the range guarantee holding on a default-path result", async 
   await page.getByRole("button", { name: "Upscale" }).click();
   await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90_000 });
 
-  await page.getByRole("button", { name: "Verify block sums" }).click();
   // Every block must average to its source sample: the headline claim, measured
-  // on the pixels the user is looking at.
+  // on the pixels the user is looking at. The readout is automatic.
   await expect(page.getByText(/^exact · [\d,]+ blocks$/)).toBeVisible({ timeout: 20_000 });
   expect(errors).toEqual([]);
 });
@@ -802,12 +802,13 @@ test("JPEG export can flatten transparency onto black", async ({ page }) => {
   await page.getByRole("button", { name: "Upscale" }).click();
   await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90_000 });
 
-  await page.getByRole("button", { name: "jpg" }).click();
+  await page.getByRole("button", { name: "Export" }).click();
+  await page.getByRole("button", { name: "JPEG" }).click();
   const black = page.getByRole("button", { name: "black background" });
   await black.click();
   await expect(black).toHaveAttribute("aria-pressed", "true");
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: /Download JPEG/ }).click();
+  await page.getByRole("button", { name: "Download JPEG" }).click();
   expect((await downloadPromise).suggestedFilename()).toMatch(/\.jpg$/);
   expect(errors).toEqual([]);
 });
@@ -822,9 +823,10 @@ test("AVIF export names the file after the bytes the browser actually produced",
 
   // Chromium may not implement AVIF encoding; the app must name the file after
   // the blob it got, not after the requested format.
-  await page.getByRole("button", { name: "avif" }).click();
+  await page.getByRole("button", { name: "Export" }).click();
+  await page.getByRole("button", { name: "AVIF" }).click();
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: /Download AVIF/ }).click();
+  await page.getByRole("button", { name: "Download AVIF" }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/\.(avif|png)$/);
   expect(errors).toEqual([]);
@@ -842,16 +844,17 @@ test("opt-in softness reconstructs with sums explicitly waived", async ({ page }
     buffer: makeBmp({ width: 128, height: 96, value: (x, y) => (x * 5 + y * 3) & 255 }),
   });
 
+  await page.getByRole("button", { name: "Advanced" }).click();
   const softness = page.getByRole("button", { name: /Softness/ });
   await expect(softness).toHaveAttribute("aria-pressed", "false");
   await softness.click();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Upscale" }).click();
   await expect(page.getByText("Ready", { exact: false })).toBeVisible({ timeout: 90_000 });
 
-  // The opt-in path must say plainly that block sums are waived, and Verify
-  // must report a deviation instead of claiming exactness.
+  // The opt-in path must say plainly that block sums are waived, and the
+  // automatic guarantee readout must report a deviation, not exactness.
   await expect(page.getByText(/softness σ .* sums waived/)).toBeVisible();
-  await page.getByRole("button", { name: "Verify block sums" }).click();
   await expect(page.getByText(/\d+\/[\d,]+ off · max/)).toBeVisible({ timeout: 20_000 });
   expect(errors).toEqual([]);
 });

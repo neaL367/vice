@@ -26,6 +26,7 @@ test("high-ISO photo offers noise tolerance but never auto-arms it", async ({ pa
   await page.goto("/");
   await page.locator('input[type="file"]').first().setInputFiles(copy);
 
+  await page.getByRole("button", { name: "Advanced" }).click();
   const toggle = page.getByRole("button", { name: /Noise · ISO 3200/ });
   await expect(toggle).toBeVisible();
   // The property under test: present, but off.
@@ -33,6 +34,7 @@ test("high-ISO photo offers noise tolerance but never auto-arms it", async ({ pa
 
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "Upscale" }).click();
   await expect(page.getByText(/sums waived/)).toBeVisible({ timeout: 90_000 });
@@ -64,7 +66,9 @@ test("noise tolerance tiles on an image larger than one tile", async ({ page }) 
     mimeType: "image/png",
     buffer,
   });
+  await page.getByRole("button", { name: "Advanced" }).click();
   await page.getByRole("button", { name: /Noise · ISO 3200/ }).click();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Upscale" }).click();
 
   // Per-tile progress is what the whole-image lane does not show.
@@ -79,7 +83,6 @@ test("noise tolerance tiles on an image larger than one tile", async ({ page }) 
 
   // Verify must surface the waiver rather than pretending: this path does not
   // pin block sums, and the readout says by how much.
-  await page.getByRole("button", { name: "Verify block sums" }).click();
   await expect(page.getByText(/\d+\/[\d,]+ off · max/)).toBeVisible({ timeout: 30_000 });
   expect(errors).toEqual([]);
 });

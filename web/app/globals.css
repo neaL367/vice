@@ -5,19 +5,26 @@
   --font-display: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Code", monospace;
 
-  --color-paper: #0e0d0c;
-  --color-surface: #171512;
-  --color-raised: #201d1a;
-  --color-ink: #f5f4f0;
-  --color-muted: #a8a29e;
-  --color-faint: #6f6c66;
-  --color-line: #2a2724;
-  --color-stage: #0c0b0a;
-  --color-accent: #f5f4f0;
+  /* Light chrome, neutral dark stage. */
+  --color-bg: #fafaf9;
+  --color-surface: #ffffff;
+  --color-surface-2: #f4f4f5;
+  --color-ink: #18181b;
+  --color-muted: #52525b;
+  --color-faint: #71717a;
+  --color-line: #e4e4e7;
+  --color-line-strong: #d4d4d8;
+  --color-accent: #2563eb;
+  --color-ok: #15803d;
+  --color-warn: #b45309;
+  --color-danger: #b91c1c;
+  --color-stage: #111113;
+  --color-stage-2: #1a1a1d;
+  --color-stage-line: #2a2a2e;
 }
 
 html {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 html,
@@ -27,99 +34,71 @@ body {
 
 body {
   font-family: var(--font-sans);
-  background: var(--color-paper);
+  background: var(--color-bg);
   color: var(--color-ink);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
+/* Tabular numbers everywhere dimensions, progress or ISO are shown. */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
 ::selection {
-  background: #f5f4f0;
-  color: #0e0d0c;
+  background: #dbeafe;
+  color: #18181b;
 }
 
 :focus-visible {
-  outline: 2px solid #f5f4f0;
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
-  border-radius: 6px;
 }
 
-/* Quiet transitions; off entirely under reduced motion. */
-@media (prefers-reduced-motion: no-preference) {
-  .vx-fade {
-    transition: opacity 160ms ease-out;
-  }
-  .vx-rise {
-    transition:
-      opacity 220ms ease-out,
-      transform 220ms ease-out;
-  }
-  .vx-rise[data-enter="false"] {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  .vx-pop {
-    transition: transform 160ms ease-out, background-color 160ms ease-out, color 160ms ease-out, border-color 160ms ease-out;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .vx-spinner {
-    animation: none;
-  }
-}
-
-.vx-spinner {
-  width: 22px;
-  height: 22px;
-  border-radius: 999px;
-  border: 2.5px solid #3a3632;
-  border-top-color: #f5f4f0;
-  animation: vx-spin 0.8s linear infinite;
-}
-
-@keyframes vx-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.vx-progress-track {
-  height: 6px;
-  border-radius: 999px;
-  background: #2a2724;
-  overflow: hidden;
-}
-
-.vx-progress-fill {
-  height: 100%;
-  border-radius: inherit;
-  background: #f5f4f0;
-  transition: width 200ms ease-out;
-}
-
-/* Checkerboard for transparency, dark and subtle. */
+/* Stepped checkerboard for transparency, neutral and quiet. */
 .vx-checker {
   background-image:
-    linear-gradient(45deg, #24211e 25%, transparent 25%),
-    linear-gradient(-45deg, #24211e 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #24211e 75%),
-    linear-gradient(-45deg, transparent 75%, #24211e 75%);
+    linear-gradient(45deg, #1c1c20 25%, transparent 25%),
+    linear-gradient(-45deg, #1c1c20 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1c1c20 75%),
+    linear-gradient(-45deg, transparent 75%, #1c1c20 75%);
   background-size: 16px 16px;
   background-position:
     0 0,
     0 8px,
     8px -8px,
     -8px 0;
-  background-color: #171512;
+  background-color: #141416;
 }
 
-/* Dashed drop affordance */
-.vx-drop {
-  border: 1.5px dashed #3a3632;
-  transition: border-color 160ms ease-out, background-color 160ms ease-out;
+/* Indeterminate progress is a moving line, never a fake percentage. */
+.vx-indeterminate {
+  animation: vx-indeterminate 1.4s ease-in-out infinite;
 }
-.vx-drop[data-over="true"] {
-  border-color: #f5f4f0;
-  background: #201d1a;
+
+@keyframes vx-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(340%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-indeterminate {
+    animation: none;
+    transform: none;
+    width: 30%;
+  }
+}
+
+input[type="range"] {
+  accent-color: var(--color-ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .vx-fade {
+    transition: opacity 120ms ease-out;
+  }
 }

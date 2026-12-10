@@ -1,39 +1,44 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Controls } from "./controls";
-import { Dropzone } from "./dropzone";
-import { ImageStage } from "./image-stage";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { StudioImage } from "../../domain/model";
-import { useView } from "./use-view";
-import { useWorkspaceSession } from "../../application/use-workspace-session";
 import {
-  buildDockModel,
+  buildStudioModel,
   verifyResult,
   type DownloadRequest,
   type WorkingJob,
 } from "../../application/selectors";
 import type { SessionState, WorkspaceSession } from "../../application/session";
+import { useWorkspaceSession } from "../../application/use-workspace-session";
 import { exportImage } from "../../platform/export";
+import { AdvancedPopover } from "./advanced-popover";
+import { CommandBar } from "./command-bar";
+import { CompareHUD, ResultStrip } from "./compare-hud";
+import { Dropzone } from "./dropzone";
+import { ExportDialog, type ExportSpec } from "./export-dialog";
+import { ImageStage } from "./image-stage";
+import { TopBar, type StatusTone } from "./top-bar";
+import { Button, XIcon } from "./ui";
+import { useView } from "./use-view";
 
-// Workspace is composition only: the session owns workflow, options and
-// errors; the viewport owns its local geometry; this file wires them and
-// renders. Layout pinning:
-// - the measured box fills the area; canvas never positions chrome;
-// - toolbar, labels, status are SIBLINGS of the box, anchored to this
-//   relative container (the app viewport area), never to image content;
-// - the dock sits below in normal flow and can never cover the image.
+// Composition only: the session owns workflow, options and errors; the
+// viewport owns its local geometry; this file wires them and renders.
 export function Workspace() {
   const { state, session } = useWorkspaceSession();
   const { job, options, notice, batch, batchResults, sourceId } = state;
-  const pickError = notice?.message ?? null;
+  const [toast, setToast] = useState<string | null>(null);
 
-  // Paste is owned here, exactly one listener; every entry point funnels
-  // raw files into the session, which owns decode + burst/batch policy.
   const sessionRef = useRef(session);
   useEffect(() => {
     sessionRef.current = session;
   }, [session]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 6000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
@@ -52,40 +57,44 @@ export function Workspace() {
     return () => window.removeEventListener("paste", onPaste);
   }, []);
 
-  function download(r: DownloadRequest) {
+  function download(r: DownloadRequest, spec?: ExportSpec) {
+    const format = spec?.format ?? options.exportFormat;
+    const jpegBg = spec?.jpegBg ?? options.jpegBg;
+    const quality = spec?.quality ?? options.exportQuality;
+    const name = spec?.name ?? r.name;
     void exportImage({
       image: r.output,
       depth16: r.depth16,
-      name: r.name,
+      name,
       scale: r.scale,
-      format: options.exportFormat,
-      jpegBg: options.jpegBg,
+      format,
+      quality,
+      jpegBg,
     }).catch((e) =>
-      session.reportFailure(
-        "export",
-        e instanceof Error ? e.message : "Export failed — try a smaller scale or the PNG format.",
+      setToast(
+        e instanceof Error
+          ? e.message
+          : "Export failed — try a smaller scale or the PNG format.",
       ),
     );
   }
 
   if (job.kind === "idle") {
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col bg-bg">
         <Dropzone
           onFiles={(fs) => void session.openFiles(fs)}
-          pickError={pickError}
+          pickError={notice?.message ?? null}
           batchMode={options.batchMode}
           setBatchMode={session.setBatchMode}
         />
         {batch && (
-          <p role="status" className="text-center text-[12.5px] text-[#a8a29e]">
+          <p role="status" className="border-t border-line px-4 py-2 text-[11px] text-muted">
             Batch {batch.done + 1}/{batch.total} · {batch.name}
           </p>
         )}
-        <BatchTray
-          items={batchResults}
-          onDownload={(r) => download(r)}
-        />
+        <ResultStrip items={batchResults} onDownload={download} />
+        {toast && <Toast message={toast} onClose={() => setToast(null)} />}
       </div>
     );
   }
@@ -93,25 +102,34 @@ export function Workspace() {
   const input = job.input;
   if (!input) {
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center bg-[#0e0d0c] p-6">
-        <p role="alert" className="text-[14px] text-[#ff9d94]">
-          We couldn&apos;t process this image.
-        </p>
+      <div className="flex min-h-0 flex-1 flex-col bg-bg">
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6">
+          <p role="alert" className="text-[14px] font-medium text-danger">
+            Something went wrong
+          </p>
+          <p className="max-w-md text-center text-[12px] text-muted">
+            {job.kind === "error" ? job.message : "Could not process this image."}
+          </p>
+          <Button variant="primary" size="md" onClick={() => session.reset()}>
+            Back to start
+          </Button>
+        </div>
       </div>
     );
   }
-  // Keyed per image so view state (zoom/pan/split) resets on new uploads.
-  // Burst uploads re-key on frame count so switching single↔burst resets too.
-  // (Past the idle early-return above, job is never idle here.)
-  const frameCount = job.frames?.length ?? 1;
+
+  const frames = job.frames?.length ?? 1;
   return (
-    <ActiveWorkspace
-      key={`${sourceId}-${job.name}-${input.w}x${input.h}-${frameCount}`}
-      state={state}
-      input={input}
-      session={session}
-      download={download}
-    />
+    <>
+      <ActiveWorkspace
+        key={`${sourceId}-${job.name}-${input.w}x${input.h}-${frames}`}
+        state={state}
+        input={input}
+        session={session}
+        download={download}
+      />
+      {toast && <Toast message={toast} onClose={() => setToast(null)} />}
+    </>
   );
 }
 
@@ -124,39 +142,39 @@ function ActiveWorkspace({
   state: SessionState;
   input: StudioImage;
   session: WorkspaceSession;
-  download: (r: DownloadRequest) => void;
+  download: (r: DownloadRequest, spec?: ExportSpec) => void;
 }) {
-  // The workspace renders this component only after the idle branch.
   const job = state.job as WorkingJob;
   const options = state.options;
+  const guarantee = useMemo(
+    () => (job.kind === "done" ? verifyResult(job, input) : ""),
+    [job, input],
+  );
+  const model = useMemo(
+    () => buildStudioModel(job, input, options, guarantee),
+    [job, input, options, guarantee],
+  );
   const result = job.kind === "done" ? job.output : null;
   const working = job.kind === "working";
-  const framesN = job.frames?.length ?? 1;
-  // Workflow state comes from the session; only presentation state is local.
+  const frames = job.frames?.length ?? 1;
+  const notice = state.notice;
   const batch = state.batch;
   const batchResults = state.batchResults;
-  const pickError = state.notice?.message ?? null;
+
   const [viewMode, setViewMode] = useState<"split" | "diff">("split");
-  // A verification describes ONE result, so it is stored with the key of the
-  // result it was run on and displayed only while that result is still shown.
-  // Plain state went stale the moment a second upscale finished in the same
-  // mount (the badge kept reporting the previous scale's blocks).
-  const resultKey =
-    job.kind === "done" ? `${job.scale}:${job.output.w}x${job.output.h}:${job.ms}` : null;
-  const [verify, setVerify] = useState<{ key: string; text: string } | null>(null);
-  const verifyText = verify && verify.key === resultKey ? verify.text : null;
-  // The guarantee, measured on the result the user is looking at. The
-  // application layer formats the report (including the waived-sums modes).
-  function runVerify() {
-    if (job.kind !== "done" || !resultKey) return;
-    setVerify({ key: resultKey, text: verifyResult(job, input) });
-  }
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const dragDepth = useRef(0);
+
   const {
     attachBox,
     measure,
     rect,
     fraction,
     dividerX,
+    box,
     zoomed,
     dragging,
     onPointerDown,
@@ -169,19 +187,30 @@ function ActiveWorkspace({
     setSplit,
     centerComparison,
   } = useView(input, result, working);
-  // First-run coachmark: ActiveWorkspace remounts per image (keyed above),
-  // so the hint returns for each new upload and retires on first touch.
-  const [touched, setTouched] = useState(false);
+
+  const status =
+    job.kind === "done"
+      ? `Ready · ${(job.ms / 1000).toFixed(1)}s${frames > 1 ? ` · fused ${frames}` : ""}`
+      : job.kind === "working"
+        ? frames > 1
+          ? `Fusing ${frames} frames…`
+          : "Processing…"
+        : job.kind === "error"
+          ? "Something went wrong"
+          : "Preview";
+  const tone: StatusTone =
+    job.kind === "done" ? "ok" : job.kind === "working" ? "working" : job.kind === "error" ? "error" : "idle";
+
   const split = (f: number) => {
     setTouched(true);
     setSplit(f);
   };
-
-  // Accept new images anywhere in the active view: drag-drop + file pickers
-  // keep working after the first upload. Paste is single-owned by Workspace
-  // (exactly one window listener) — never subscribe here again.
-  const dragDepth = useRef(0);
-  const [dragOver, setDragOver] = useState(false);
+  const runUpscale = () => {
+    setAdvancedOpen(false);
+    void session.upscale();
+  };
+  const hasAdvanced = model.noiseIso !== null || model.canSoftness;
+  const inlineError = job.kind === "error" ? job.message : notice?.message ?? null;
 
   function imageFiles(dt: DataTransfer | null): File[] {
     if (!dt) return [];
@@ -190,7 +219,7 @@ function ActiveWorkspace({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col bg-[#0e0d0c]"
+      className="flex min-h-0 flex-1 flex-col bg-bg"
       onDragEnter={(e) => {
         if (!e.dataTransfer?.types.includes("Files")) return;
         e.preventDefault();
@@ -205,234 +234,154 @@ function ActiveWorkspace({
         if (dragDepth.current === 0) setDragOver(false);
       }}
       onDrop={(e) => {
-        // Cancel the browser's default (navigate to / open the dropped file)
-        // for ANY file drop, even when it contains no images: onDragOver
-        // already accepted the drag, so returning early used to unload the
-        // in-memory job and leave the overlay stuck.
         if (!e.dataTransfer?.types.includes("Files")) return;
         e.preventDefault();
         dragDepth.current = 0;
         setDragOver(false);
-        const fs = imageFiles(e.dataTransfer);
-        if (fs.length > 0) void session.openFiles(fs);
+        const files = imageFiles(e.dataTransfer);
+        if (files.length > 0) void session.openFiles(files);
       }}
     >
-      {/* Slim header: brand · file meta · status · zoom */}
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[#2a2724] bg-[#0e0d0c]/90 px-3 py-2 backdrop-blur sm:px-5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <button
-            onClick={() => session.reset()}
-            title="Back to start"
-            aria-label="Back to start"
-            className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#f5f4f0] text-[14px] font-semibold text-[#0e0d0c]"
-          >
-            V
-          </button>
-          <span className="text-[14px] font-semibold tracking-tight text-[#f5f4f0]">Vice</span>
-          <span className="hidden h-4 w-px bg-[#2a2724] sm:block" aria-hidden="true" />
-          <span className="block max-w-[28vw] truncate font-mono text-[11.5px] text-[#a8a29e] tabular-nums">
-            {job.name}
-          </span>
-          <span className="hidden font-mono text-[11.5px] text-[#6f6c66] tabular-nums sm:block">
-            {input.w}×{input.h}
-          </span>
-        </div>
+      <TopBar
+        model={model}
+        status={status}
+        tone={tone}
+        onReset={() => session.reset()}
+        onNewFiles={(files) => void session.openFiles(files)}
+        onExport={() => setExportOpen(true)}
+      />
 
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <span
-            role="status"
-            aria-live="polite"
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium ${
-              job.kind === "done"
-                ? "border-[#2f4a2f] bg-[#122416] text-[#9fd6a4]"
-                : job.kind === "working"
-                  ? "border-[#2a2724] bg-[#171512] text-[#a8a29e]"
-                  : job.kind === "error"
-                    ? "border-[#5a2b27] bg-[#2a1512] text-[#ff9d94]"
-                    : "border-[#2a2724] bg-[#171512] text-[#a8a29e]"
-            }`}
-          >
-            {working && <span className="vx-spinner !h-3 !w-3 !border-2" aria-hidden="true" />}
-            {job.kind === "done"
-              ? `Ready · ${job.output.w}×${job.output.h} · ${job.scale}× · ${(job.ms / 1000).toFixed(1)}s${job.frames && job.frames.length > 1 ? ` · fused ${job.frames.length}` : ""}`
-              : job.kind === "working"
-                ? "Working…"
-                : job.kind === "error"
-                  ? "Something went wrong"
-                  : "Preview — pick a scale, then Upscale"}
-          </span>
-          <div
-            className="flex items-center gap-0.5 rounded-full border border-[#2a2724] bg-[#171512] p-0.5 text-[12.5px]"
-            role="group"
-            aria-label="Zoom"
-          >
+      {inlineError && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 border-b border-red-200 bg-red-50 px-4 py-2 text-[12px] text-danger"
+        >
+          <span className="min-w-0 flex-1 truncate">{inlineError}</span>
+          {job.kind === "error" && (
             <button
-              className="rounded-full px-2.5 py-1 text-[#a8a29e] hover:bg-white/[0.06] hover:text-[#f5f4f0]"
-              onClick={() => zoomBy(1 / 1.25)}
-              aria-label="Zoom out"
-              title="Zoom out"
+              onClick={runUpscale}
+              className="rounded px-1.5 py-0.5 font-medium underline underline-offset-2 hover:bg-red-100"
             >
-              −
+              Retry
             </button>
-            <button
-              className="rounded-full px-2.5 py-1 text-[#a8a29e] hover:bg-white/[0.06] hover:text-[#f5f4f0]"
-              onClick={zoomToHundred}
-              aria-label="100 percent"
-              title="Actual pixels (100%)"
-            >
-              1:1
-            </button>
-            <button
-              className="rounded-full px-2.5 py-1 text-[#a8a29e] hover:bg-white/[0.06] hover:text-[#f5f4f0]"
-              onClick={resetView}
-              aria-label="Fit to view"
-              title="Fit to view"
-            >
-              Fit
-            </button>
-            {result && (
-              <button
-                className="rounded-full px-2.5 py-1 text-[#a8a29e] hover:bg-white/[0.06] hover:text-[#f5f4f0]"
-                onClick={centerComparison}
-                aria-label="Center comparison divider"
-                title="Center comparison divider"
-              >
-                Center
-              </button>
-            )}
-            {result && (
-              <button
-                className={`rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors ${
-                  viewMode === "diff"
-                    ? "bg-[#f5f4f0] text-[#0e0d0c]"
-                    : "text-[#a8a29e] hover:bg-white/[0.06] hover:text-[#f5f4f0]"
-                }`}
-                onClick={() => setViewMode((m) => (m === "split" ? "diff" : "split"))}
-                aria-pressed={viewMode === "diff"}
-                aria-label="Toggle difference heatmap"
-                title="Toggle amplified residual heat map"
-              >
-                {viewMode === "diff" ? "Split view" : "Diff"}
-              </button>
-            )}
-            <button
-              className="rounded-full px-2.5 py-1 text-[#a8a29e] hover:bg-white/[0.06] hover:text-[#f5f4f0]"
-              onClick={() => zoomBy(1.25)}
-              aria-label="Zoom in"
-              title="Zoom in"
-            >
-              +
-            </button>
-          </div>
-          <label className="cursor-pointer rounded-full border border-[#2a2724] bg-[#171512] px-3 py-1.5 text-[12px] font-medium text-[#a8a29e] hover:bg-white/[0.06] hover:text-[#f5f4f0]">
-            New image
-            <input
-              type="file"
-              accept="image/*"
-              multiple
-              className="sr-only"
-              onChange={(e) => {
-                const fs = [...(e.target.files ?? [])];
-                e.target.value = "";
-                if (fs.length > 0) void session.openFiles(fs);
-              }}
-            />
-          </label>
-        </div>
-        {job.kind === "error" && (
-          <p role="alert" className="basis-full text-[13px] font-medium text-[#ff9d94]">
-            {job.message}
-          </p>
-        )}
-      </header>
-
-      {/* Stage: padded card, never under the dock */}
-      <div className="min-h-0 flex-1 bg-[#0e0d0c] px-3 pt-3 sm:px-5">
-        <div className="relative h-full min-h-0 overflow-hidden rounded-2xl border border-[#2a2724] bg-[#0c0b0a] shadow-[0_24px_64px_-32px_rgba(0,0,0,0.9)]">
-          <ImageStage
-            input={input}
-            result={result}
-            working={working}
-            startedAt={job.kind === "working" ? job.startedAt : null}
-            progress={job.kind === "working" ? job.progress : null}
-            framesN={framesN}
-            attachBox={attachBox}
-            measure={measure}
-            rect={rect}
-            fraction={fraction}
-            dividerX={dividerX}
-            zoomed={zoomed}
-            dragging={dragging}
-            mode={viewMode}
-            onPointerDown={(e) => {
-              // Dragging the image or the divider both count as a touch: the
-              // comparison gesture may start on the canvas, not only the grip.
-              setTouched(true);
-              onPointerDown(e);
-            }}
-            onWheel={onWheel}
-            onDoubleClick={onDoubleClick}
-            onKeyDown={(e) => {
-              // Keyboard interaction with the comparison counts as "touched":
-              // the coachmark must retire for keyboard users too.
-              setTouched(true);
-              onKeyDown(e);
-            }}
-            setSplit={split}
-          />
-          {result && !touched && !working && viewMode === "split" && (
-            <div
-              className="pointer-events-none absolute z-10 -translate-x-1/2 rounded-full bg-[#f5f4f0] px-3 py-1.5 text-[12px] font-medium whitespace-nowrap text-[#0e0d0c] shadow-lg"
-              style={{ left: `${dividerX}px`, top: `${rect.y + 12}px` }}
-            >
-              Drag to compare
-            </div>
           )}
-          {/* Corner hint: scroll to zoom · drag to pan/compare */}
-          <div className="pointer-events-none absolute bottom-3 left-1/2 hidden -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[11px] text-[#a8a29e] backdrop-blur md:block">
-            {result ? "Scroll to zoom · drag divider or image" : "Scroll to zoom · pick a scale below"}
-          </div>
+          {notice && (
+            <button
+              onClick={() => session.dismissNotice()}
+              aria-label="Dismiss notice"
+              className="inline-flex h-6 w-6 items-center justify-center rounded hover:bg-red-100"
+            >
+              <XIcon />
+            </button>
+          )}
         </div>
+      )}
+
+      {batch && (
+        <p role="status" className="border-b border-line bg-surface px-4 py-1.5 text-[11px] text-muted">
+          Batch {batch.done + 1}/{batch.total} · {batch.name}
+        </p>
+      )}
+
+      <div className="relative min-h-0 flex-1 bg-stage">
+        <ImageStage
+          input={input}
+          result={result}
+          working={working}
+          progress={job.kind === "working" ? job.progress : null}
+          attachBox={attachBox}
+          measure={measure}
+          rect={rect}
+          fraction={fraction}
+          dividerX={dividerX}
+          zoomed={zoomed}
+          dragging={dragging}
+          mode={viewMode}
+          onPointerDown={(e) => {
+            setTouched(true);
+            onPointerDown(e);
+          }}
+          onWheel={onWheel}
+          onDoubleClick={onDoubleClick}
+          onKeyDown={(e) => {
+            setTouched(true);
+            onKeyDown(e);
+          }}
+          setSplit={split}
+        />
+
+        <CompareHUD
+          hasResult={Boolean(result)}
+          mode={viewMode}
+          top={rect.y + rect.h + 52 < box.h ? rect.y + rect.h + 10 : undefined}
+          onFit={resetView}
+          onHundred={zoomToHundred}
+          onZoomIn={() => zoomBy(1.25)}
+          onZoomOut={() => zoomBy(1 / 1.25)}
+          onCenter={centerComparison}
+          onToggleDiff={() => setViewMode((m) => (m === "split" ? "diff" : "split"))}
+        />
+
+        {result && !touched && !working && viewMode === "split" && (
+          <div
+            className="pointer-events-none absolute z-20 -translate-x-1/2 rounded bg-black/75 px-2 py-1 text-[11px] font-medium whitespace-nowrap text-white"
+            style={{ left: `${dividerX}px`, top: `${rect.y + 12}px` }}
+          >
+            Drag to compare
+          </div>
+        )}
       </div>
 
-      <div className="flex shrink-0 flex-col items-center gap-2 bg-[#0e0d0c] px-3 pt-3 pb-4 sm:px-5">
-        {batch && (
-          <p role="status" className="text-[12.5px] font-medium text-[#a8a29e]">
-            Batch {batch.done + 1}/{batch.total} · {batch.name}
-          </p>
-        )}
-        {pickError && (
-          <p role="alert" className="text-[12.5px] font-medium text-[#ff9d94]">
-            {pickError}
-          </p>
-        )}
-        <BatchTray items={batchResults} onDownload={download} />
-        <Controls
-          model={buildDockModel(job, input, options)}
-          actions={{
-            setScale: session.setScale,
-            setExportFormat: session.setExportFormat,
-            setJpegBg: session.setJpegBg,
-            setNoiseOn: session.setNoiseOn,
-            setSoftness: session.setSoftness,
-            setBatchMode: session.setBatchMode,
-            upscale: () => void session.upscale(),
-            cancel: session.cancel,
-            download: () => {
-              if (job.kind === "done")
-                download({ name: job.name, output: job.output, scale: job.scale, depth16: job.depth16 });
-            },
-            verify: job.kind === "done" ? runVerify : undefined,
-            verifyText,
-            pickFiles: (fs) => void session.openFiles(fs),
-          }}
+      <ResultStrip items={batchResults} onDownload={(r) => download(r)} />
+
+      <CommandBar
+        model={model}
+        onScale={session.setScale}
+        onUpscale={runUpscale}
+        onCancel={session.cancel}
+        onToggleAdvanced={() => setAdvancedOpen((v) => !v)}
+        advancedOpen={advancedOpen}
+        hasAdvanced={hasAdvanced}
+      />
+
+      {hasAdvanced && (
+        <AdvancedPopover
+          model={model}
+          open={advancedOpen}
+          onClose={() => setAdvancedOpen(false)}
+          onNoise={session.setNoiseOn}
+          onSoftness={session.setSoftness}
         />
-      </div>
+      )}
+
+      {exportOpen && (
+        <ExportDialog
+          model={model}
+          open
+          onClose={() => setExportOpen(false)}
+          onDownload={(spec) => {
+            if (job.kind === "done")
+              download(
+                {
+                  name: job.name,
+                  output: job.output,
+                  scale: job.scale,
+                  depth16: job.depth16,
+                },
+                spec,
+              );
+          }}
+          onFormat={session.setExportFormat}
+          onQuality={session.setExportQuality}
+          onJpegBg={session.setJpegBg}
+        />
+      )}
+
       {dragOver && (
-        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6 backdrop-blur-[2px]">
-          <div className="rounded-3xl border-2 border-dashed border-[#f5f4f0] bg-[#171512] px-10 py-8 text-center">
-            <p className="text-[16px] font-semibold text-[#f5f4f0]">Drop to replace image</p>
-            <p className="mt-1 text-[13px] text-[#a8a29e]">Single image or up to 8 frames to fuse</p>
+        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-bg/80">
+          <div className="rounded-lg border-2 border-dashed border-accent px-8 py-6 text-center">
+            <p className="text-[14px] font-semibold text-ink">Drop to replace image</p>
+            <p className="mt-1 text-[12px] text-muted">Single image or up to 8 frames to fuse</p>
           </div>
         </div>
       )}
@@ -440,37 +389,20 @@ function ActiveWorkspace({
   );
 }
 
-/** Batch results are kept individually: each has its own download button. */
-function BatchTray({
-  items,
-  onDownload,
-}: {
-  items: DownloadRequest[];
-  onDownload: (r: DownloadRequest) => void;
-}) {
-  if (items.length === 0) return null;
+function Toast({ message, onClose }: { message: string; onClose: () => void }) {
   return (
     <div
-      role="list"
-      aria-label="Batch results"
-      className="flex w-full max-w-[720px] flex-wrap justify-center gap-1.5"
+      role="alert"
+      className="fixed bottom-4 left-1/2 z-50 flex max-w-[min(90vw,480px)] -translate-x-1/2 items-center gap-2 rounded-md bg-ink px-3 py-2 text-[12px] text-white shadow-[0_8px_24px_rgba(0,0,0,0.18)]"
     >
-      {items.map((r, i) => (
-        <div
-          role="listitem"
-          key={`${r.name}-${i}`}
-          className="flex items-center gap-1 rounded-full border border-[#2a2724] bg-[#171512] px-2 py-1 text-[11px] text-[#a8a29e]"
-        >
-          <span className="max-w-[140px] truncate">{r.name}</span>
-          <button
-            onClick={() => onDownload(r)}
-            aria-label={`Download ${r.name}`}
-            className="rounded-full bg-[#f5f4f0] px-2 py-0.5 text-[10px] font-bold text-[#0e0d0c]"
-          >
-            ↓
-          </button>
-        </div>
-      ))}
+      <span className="min-w-0 flex-1">{message}</span>
+      <button
+        onClick={onClose}
+        aria-label="Dismiss message"
+        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-white/70 hover:bg-white/10 hover:text-white"
+      >
+        <XIcon />
+      </button>
     </div>
   );
 }

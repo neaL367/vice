@@ -7,8 +7,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Enlarge images on-device with zero server uploads and zero AI hallucinations.",
     start_url: "/",
     display: "standalone",
-    background_color: "#0e0d0c",
-    theme_color: "#171512",
+    background_color: "#fafaf9",
+    theme_color: "#fafaf9",
     icons: [
       {
         src: "/icon.svg",

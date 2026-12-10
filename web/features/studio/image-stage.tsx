@@ -1,21 +1,19 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { StudioImage } from "../../domain/model";
 import { ComparisonViewport } from "./image-viewport";
 import { fractionFromViewportX } from "./geometry";
 import type { Rect } from "./geometry";
 
-// Presentational stage: all geometry arrives as primitives (never bundled
-// with refs — the hooks lint forbids reading those during render). Canvas
-// fills the measured box; chrome renders in the workspace as siblings.
+// Presentational stage: all geometry arrives as primitives. Canvas fills the
+// measured box; chrome renders as siblings. No card, shadow or modal overlay:
+// the image stays visible while processing.
 export function ImageStage({
   input,
   result,
   working,
-  startedAt,
   progress,
-  framesN,
   attachBox,
   measure,
   rect,
@@ -33,9 +31,7 @@ export function ImageStage({
   input: StudioImage;
   result: StudioImage | null;
   working: boolean;
-  startedAt: number | null;
   progress: { done: number; total: number } | null;
-  framesN: number;
   attachBox: (el: HTMLDivElement | null) => void;
   measure: () => DOMRect | null;
   rect: Rect;
@@ -50,8 +46,6 @@ export function ImageStage({
   onKeyDown: (e: React.KeyboardEvent) => void;
   setSplit: (f: number) => void;
 }) {
-  // Divider drag listeners are installed on window; remove them on pointerup,
-  // pointercancel, or unmount (a drag interrupted by navigation used to leak).
   const gripCleanup = useRef<(() => void) | null>(null);
   useEffect(() => () => gripCleanup.current?.(), []);
 
@@ -80,7 +74,9 @@ export function ImageStage({
   return (
     <div
       ref={attachBox}
-      className={`relative h-full w-full overflow-hidden bg-[#0c0b0a] outline-none select-none ${zoomed || dragging ? "touch-none" : ""} ${dragging ? "cursor-grabbing" : zoomed ? "cursor-grab" : "cursor-ew-resize"}`}
+      className={`relative h-full w-full overflow-hidden bg-stage select-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset ${
+        zoomed || dragging ? "touch-none" : ""
+      } ${dragging ? "cursor-grabbing" : zoomed ? "cursor-grab" : "cursor-ew-resize"}`}
       onPointerDown={onPointerDown}
       onWheel={onWheel}
       onDoubleClick={onDoubleClick}
@@ -100,87 +96,70 @@ export function ImageStage({
         mode={mode}
         zoomed={zoomed}
       />
-      {/* Floating labels */}
+
+      {working && (
+        <div
+          className="absolute inset-x-0 top-0 z-20 h-0.5 bg-stage-line"
+          role={progress ? "progressbar" : undefined}
+          aria-valuemin={progress ? 0 : undefined}
+          aria-valuemax={progress ? 100 : undefined}
+          aria-valuenow={progress && pct !== null ? pct : undefined}
+        >
+          <div
+            className={progress ? "h-full bg-white" : "vx-indeterminate h-full w-1/3 bg-white"}
+            style={progress ? { width: `${pct}%` } : undefined}
+          />
+        </div>
+      )}
+
       {!working && (
         <>
-          <span className="pointer-events-none absolute top-3 left-3 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur">
-            {mode === "diff" ? "Residual (Heatmap)" : "Original"}
+          <span
+            className="pointer-events-none absolute z-10 text-[11px] font-medium tracking-[0.08em] text-white/85 uppercase [text-shadow:0_1px_2px_rgba(0,0,0,0.65)]"
+            style={{ left: rect.x + 12, top: rect.y + 12 }}
+          >
+            {mode === "diff" ? "Residual · 8×" : "Original"}
           </span>
           {result && mode === "split" && (
-            <span className="pointer-events-none absolute top-3 right-3 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-medium text-[#0e0d0c] shadow-sm">
+            <span
+              className="pointer-events-none absolute z-10 -translate-x-full text-[11px] font-medium tracking-[0.08em] text-white/85 uppercase [text-shadow:0_1px_2px_rgba(0,0,0,0.65)]"
+              style={{ left: rect.x + rect.w - 12, top: rect.y + 12 }}
+            >
               Enhanced
-            </span>
-          )}
-          {result && mode === "diff" && (
-            <span className="pointer-events-none absolute top-3 right-3 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-[#ff9d94] backdrop-blur">
-              8× amplified abs(HR − LR)
             </span>
           )}
         </>
       )}
-      {result && mode === "split" && (
+
+      {working && (
+        <span className="num pointer-events-none absolute bottom-3 left-3 z-10 text-[11px] text-white/70">
+          {progress ? `Tile ${progress.done + 1} of ${progress.total} · ${pct}%` : "Processing…"}
+        </span>
+      )}
+
+      {result && mode === "split" && !working && (
         <>
           <div
-            className="pointer-events-none absolute"
+            className="pointer-events-none absolute z-10"
             style={{ left: `${dividerX}px`, top: `${rect.y}px`, height: `${rect.h}px` }}
             aria-hidden="true"
             data-testid="divider-line"
           >
-            <div className="h-full w-[2px] -translate-x-1/2 bg-white shadow-[0_0_12px_rgba(0,0,0,0.6)]" />
+            <div className="h-full w-px -translate-x-1/2 bg-white/90" />
           </div>
           <div
-            className="absolute flex w-11 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center"
+            className="absolute z-10 flex w-8 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center"
             style={{ left: `${dividerX}px`, top: `${rect.y}px`, height: `${rect.h}px` }}
             onPointerDown={onGripDown}
             aria-hidden="true"
             data-testid="divider-grip"
           >
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-[13px] text-[#0e0d0c] shadow-[0_2px_12px_rgba(0,0,0,0.5)] ring-1 ring-black/20">
-              ⟷
+            <div className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-[10px] font-semibold tracking-tighter text-ink shadow-sm ring-1 ring-black/10">
+              ‹›
             </div>
           </div>
         </>
       )}
-      {working && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/60 backdrop-blur-[2px]">
-          <div className="w-[280px] rounded-2xl border border-[#2a2724] bg-[#171512] px-5 py-4 text-center shadow-[0_24px_64px_-24px_rgba(0,0,0,0.9)]">
-            <div className="mx-auto mb-3 w-fit">
-              <span className="vx-spinner block" aria-hidden="true" />
-            </div>
-            <p className="text-[14px] font-semibold tracking-tight text-[#f5f4f0]">
-              {framesN > 1 ? `Fusing ${framesN} frames…` : "Making it larger…"}
-            </p>
-            {pct !== null ? (
-              <>
-                <div className="vx-progress-track mt-3" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-                  <div className="vx-progress-fill" style={{ width: `${pct}%` }} />
-                </div>
-                <p className="mt-2 font-mono text-[11.5px] text-[#a8a29e] tabular-nums">
-                  {pct}%
-                </p>
-              </>
-            ) : (
-              startedAt !== null && <Elapsed since={startedAt} />
-            )}
-            <p className="mt-1 text-[11px] text-[#6f6c66]">You can keep browsing — we&apos;ll let you know</p>
-          </div>
-        </div>
-      )}
     </div>
-  );
-}
-
-// Self-ticking elapsed readout; local state keeps canvas redraws untouched.
-// Independent effect process: setup ticks, cleanup clears (StrictMode-safe).
-function Elapsed({ since }: { since: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(t);
-  }, []);
-  return (
-    <p className="mt-2 font-mono text-[12px] text-[#a8a29e] tabular-nums">
-      {((now - since) / 1000).toFixed(0)}s
-    </p>
   );
 }

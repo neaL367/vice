@@ -33,6 +33,8 @@ import { toDisplayRgba } from "../lib/depth16";
 export interface SessionOptions {
   scale: Scale;
   exportFormat: ExportFormat;
+  /** Lossy export quality (0..1); PNG ignores it. */
+  exportQuality: number;
   jpegBg: "white" | "black";
   batchMode: boolean;
   noiseOn: boolean;
@@ -64,6 +66,7 @@ export interface SessionState {
 const DEFAULT_OPTIONS: SessionOptions = {
   scale: 2,
   exportFormat: "png",
+  exportQuality: 0.9,
   jpegBg: "white",
   batchMode: false,
   noiseOn: false,
@@ -129,6 +132,10 @@ export class WorkspaceSession {
     this.notice(code, message);
   }
 
+  dismissNotice = (): void => {
+    this.clearNotice();
+  }
+
   private clearNotice(): void {
     if (this.state.notice) this.set({ notice: null });
   }
@@ -172,6 +179,10 @@ export class WorkspaceSession {
 
   setExportFormat = (exportFormat: ExportFormat) : void => {
     this.patchOptions({ exportFormat });
+  }
+
+  setExportQuality = (exportQuality: number) : void => {
+    this.patchOptions({ exportQuality: Math.max(0, Math.min(1, exportQuality)) });
   }
 
   setJpegBg = (jpegBg: "white" | "black") : void => {

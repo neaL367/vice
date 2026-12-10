@@ -8,10 +8,12 @@ import type { SessionOptions } from "./session";
 import { ioForChannels, supportsEightX } from "../engine/memory";
 import { verifyBlockSums, verifyBlockSums16 } from "../lib/verify";
 
-/** Everything the dock renders. */
-export interface DockModel {
+/** Everything the workspace chrome renders. */
+export interface StudioModel {
+  fileName: string;
   scale: Scale;
   exportFormat: ExportFormat;
+  exportQuality: number;
   jpegBg: "white" | "black";
   depth16: boolean;
   noiseIso: number | null;
@@ -27,19 +29,30 @@ export interface DockModel {
   isBurst: boolean;
   canRun: boolean;
   working: boolean;
-  canDownload: boolean;
+  done: boolean;
+  canExport: boolean;
+  resultScale: Scale | null;
+  /** The guarantee, measured on the shown result; empty before a result. */
+  guarantee: string;
 }
 
 export type WorkingJob = Exclude<Job, { kind: "idle" }>;
 
-export function buildDockModel(job: WorkingJob, input: StudioImage, options: SessionOptions): DockModel {
+export function buildStudioModel(
+  job: WorkingJob,
+  input: StudioImage,
+  options: SessionOptions,
+  guarantee = "",
+): StudioModel {
   const framesN = job.frames?.length ?? 1;
   const depth16Src = input.metadata?.depth16;
   const scale = options.scale;
   const done = job.kind === "done";
   return {
+    fileName: job.name,
     scale,
     exportFormat: options.exportFormat,
+    exportQuality: options.exportQuality,
     jpegBg: options.jpegBg,
     depth16: done && Boolean(job.depth16),
     noiseIso: framesN > 1 || depth16Src ? null : input.metadata?.iso ?? null,
@@ -50,15 +63,15 @@ export function buildDockModel(job: WorkingJob, input: StudioImage, options: Ses
     canSoftness: framesN === 1 && !depth16Src && scale !== 8,
     batchMode: options.batchMode,
     inDims: `${input.w}×${input.h}`,
-    outDims:
-      done && job.scale === scale
-        ? `${job.output.w}×${job.output.h}`
-        : `${input.w * scale}×${input.h * scale}`,
+    outDims: done ? `${job.output.w}×${job.output.h}` : `${input.w * scale}×${input.h * scale}`,
     canUse8: supportsEightX(input.w, input.h, depth16Src ? ioForChannels(depth16Src.ch) : undefined),
     isBurst: framesN > 1,
     canRun: job.kind === "ready" || done || job.kind === "error",
     working: job.kind === "working",
-    canDownload: done,
+    done,
+    canExport: done,
+    resultScale: done ? job.scale : null,
+    guarantee,
   };
 }
 
