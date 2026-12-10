@@ -13,8 +13,8 @@ const ccall = (name, vals) => {
 };
 
 const abi = ccall("vice_abi_version", []);
-if (abi !== 11) throw new Error("ABI mismatch: " + abi);
-console.log("abi=11 ok");
+if (abi !== 12) throw new Error("ABI mismatch: " + abi);
+console.log("abi=12 ok");
 
 // 8x8 RGBA step (left black, right white), 2x.
 const W = 8, H = 8, S = 2;

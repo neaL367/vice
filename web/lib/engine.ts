@@ -51,7 +51,7 @@ async function loadCore(): Promise<ViceCore> {
   };
   const c = await mod.default();
   const abi: number = c._vice_abi_version();
-  if (abi !== 11) {
+  if (abi !== 12) {
     // A tab left open across a deploy can end up with an old bundle (cached
     // chunk) talking to a newer wasm. The reload guard belongs on the main
     // thread; this module runs in a Worker, where `window`, sessionStorage and
@@ -71,7 +71,7 @@ async function loadCore(): Promise<ViceCore> {
       self.postMessage({ type: "abiMismatch", abi });
     }
     throw new Error(
-      `Vice was updated in the background (wasm ABI ${abi}, this tab expects 11). Reload the page — a hard reload clears a stale service worker.`,
+      `Vice was updated in the background (wasm ABI ${abi}, this tab expects 12). Reload the page — a hard reload clears a stale service worker.`,
     );
   }
   // The main-thread worker factory owns the reload marker; tell it a load

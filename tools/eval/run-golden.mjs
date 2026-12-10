@@ -23,8 +23,8 @@ const UPDATE = process.argv.includes("--update");
 // ---------------------------------------------------------------------------
 const core = await createCore();
 const ABI = core._vice_abi_version();
-if (ABI !== 11) {
-  console.error(`WASM ABI mismatch: ${ABI} (want 11)`);
+if (ABI !== 12) {
+  console.error(`WASM ABI mismatch: ${ABI} (want 12)`);
   process.exit(1);
 }
 const malloc = core._malloc;

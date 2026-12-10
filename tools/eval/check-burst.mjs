@@ -24,7 +24,7 @@ const SCALE = 2;
 const SHIFTS = [0, 0.5, -0.5];
 
 const core = await (await import(pathToFileURL(ENGINE).href)).default();
-if (core._vice_abi_version() !== 11) {
+if (core._vice_abi_version() !== 12) {
   console.error("ABI mismatch: " + core._vice_abi_version());
   process.exit(1);
 }

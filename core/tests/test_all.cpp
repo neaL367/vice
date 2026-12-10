@@ -31,7 +31,7 @@ static double psnr(const std::vector<double>& a, const std::vector<double>& b) {
 }
 
 int main() {
-  CHECK(vice_abi_version() == 11u);
+  CHECK(vice_abi_version() == 12u);
 
   // Constants preserved by every kernel.
   for (auto k : {vice::Kernel::Nearest, vice::Kernel::Bilinear, vice::Kernel::Bicubic,
@@ -1393,6 +1393,147 @@ int main() {
     CHECK(badNoisy == 0);
     CHECK(badBurst == 0);
     CHECK(badU16Range == 0);
+  }
+
+  // ABI v12: unified request entry. It must be byte-identical to the matching
+  // per-feature entry for every shape, and reject malformed combinations.
+  {
+    const int w = 12, h = 9, ch = 3, scale = 3;
+    std::vector<unsigned char> in((size_t)w * h * ch);
+    for (size_t i = 0; i < in.size(); i++) in[i] = (unsigned char)((i * 37 + 11) & 255);
+    std::vector<unsigned char> a((size_t)w * scale * h * scale * ch, 0);
+    std::vector<unsigned char> b(a.size(), 0);
+
+    // Capabilities: every shipped shape is advertised.
+    const unsigned caps = vice_capabilities();
+    CHECK((caps & (VICE_CAP_SCALE_2 | VICE_CAP_SCALE_3 | VICE_CAP_SCALE_4 | VICE_CAP_SCALE_8)) ==
+          (VICE_CAP_SCALE_2 | VICE_CAP_SCALE_3 | VICE_CAP_SCALE_4 | VICE_CAP_SCALE_8));
+    CHECK((caps & (VICE_CAP_NOISY | VICE_CAP_PSF | VICE_CAP_DEPTH16 | VICE_CAP_TILED |
+                   VICE_CAP_STAGED | VICE_CAP_BURST)) ==
+          (VICE_CAP_NOISY | VICE_CAP_PSF | VICE_CAP_DEPTH16 | VICE_CAP_TILED |
+           VICE_CAP_STAGED | VICE_CAP_BURST));
+
+    vice_request r{};
+    r.in = in.data();
+    r.out = a.data();
+    r.w = w; r.h = h; r.ch = ch; r.scale = scale;
+    r.flags = 0;
+    r.mode = VICE_MODE_EXACT;
+    vice_result vr = vice_run(&r);
+    CHECK(vr.status == 0);
+    CHECK(vice_upscale(in.data(), w, h, ch, scale, b.data()) == 0);
+    CHECK(a == b);
+    CHECK(std::fabs(vr.residual - vice_last_residual()) < 1e-12);
+
+    // Staged exact equals the progressive entry (4x here).
+    {
+      const int s4 = 4;
+      std::vector<unsigned char> pa((size_t)w * s4 * h * s4 * ch), pb(pa.size());
+      r.scale = s4; r.flags = VICE_REQ_STAGED; r.out = pa.data();
+      vr = vice_run(&r);
+      CHECK(vr.status == 0 && (vr.applied & VICE_REQ_STAGED));
+      CHECK(vice_upscale_progressive(in.data(), w, h, ch, s4, pb.data()) == 0);
+      CHECK(pa == pb);
+    }
+
+    // Tiled + staged (8x) equals the ranged progressive entry, with derived
+    // clamp ranges when the request omits them.
+    {
+      const int s8 = 8;
+      std::vector<unsigned char> pa((size_t)w * s8 * h * s8 * ch), pb(pa.size());
+      double rg[6];
+      for (int c = 0; c < ch; c++) {
+        unsigned char lo = 255, hi = 0;
+        for (int i = 0; i < w * h; i++) {
+          lo = std::min(lo, in[(size_t)i * ch + c]);
+          hi = std::max(hi, in[(size_t)i * ch + c]);
+        }
+        rg[c * 2] = lo; rg[c * 2 + 1] = hi;
+      }
+      r.scale = s8; r.flags = VICE_REQ_TILED | VICE_REQ_STAGED; r.out = pa.data(); r.clamp_lo_hi = nullptr;
+      vr = vice_run(&r);
+      CHECK(vr.status == 0 && (vr.applied & VICE_REQ_TILED));
+      CHECK(vice_upscale_ranged_progressive(in.data(), w, h, ch, s8, pb.data(), rg) == 0);
+      CHECK(pa == pb);
+    }
+
+    // Noise: scalar request equals the whole-image noisy entry.
+    {
+      r.scale = 2; r.flags = 0; r.mode = VICE_MODE_NOISY; r.eps = 3.0;
+      std::vector<unsigned char> na((size_t)w * 2 * h * 2 * ch), nb(na.size());
+      r.out = na.data();
+      vr = vice_run(&r);
+      CHECK(vr.status == 0);
+      CHECK(vice_upscale_noisy(in.data(), w, h, ch, 2, nb.data(), 3.0) == 0);
+      CHECK(na == nb);
+      CHECK(std::fabs(vr.residual - vice_last_residual()) < 1e-12);
+    }
+
+    // PSF: request defaults (iters 0, eta2 0) select 24/0.5 and equal the entry.
+    {
+      std::vector<unsigned char> pa((size_t)w * 2 * h * 2 * ch), pb(pa.size());
+      r.scale = 2; r.flags = 0; r.mode = VICE_MODE_PSF; r.sigma = 0.45; r.iters = 0; r.eta2 = 0.0;
+      r.out = pa.data();
+      vr = vice_run(&r);
+      CHECK(vr.status == 0);
+      CHECK(vice_upscale_psf(in.data(), w, h, ch, 2, pb.data(), 0.45, 24, 0.5) == 0);
+      CHECK(pa == pb);
+      CHECK(std::fabs(vr.residual - vice_psf_last_residual()) < 1e-12);
+    }
+
+    // 16-bit request equals the u16 entry.
+    {
+      std::vector<unsigned short> in16((size_t)w * h * ch);
+      for (size_t i = 0; i < in16.size(); i++) in16[i] = (unsigned short)((i * 3571 + 17) & 65535);
+      std::vector<unsigned short> ua((size_t)w * 2 * h * 2 * ch), ub(ua.size());
+      r.scale = 2; r.flags = VICE_REQ_DEPTH16; r.mode = VICE_MODE_EXACT;
+      r.in = in16.data(); r.out = ua.data();
+      vr = vice_run(&r);
+      CHECK(vr.status == 0 && (vr.applied & VICE_REQ_DEPTH16));
+      CHECK(vice_upscale_u16(in16.data(), w, h, ch, 2, ub.data()) == 0);
+      CHECK(ua == ub);
+    }
+
+    // Burst request equals the burst entry (two oracle-shifted frames).
+    {
+      const int bw = 8, bh = 8, bs = 2;
+      std::vector<unsigned char> f0((size_t)bw * bh, 100), f1((size_t)bw * bh, 120);
+      const unsigned char* frames[2] = {f0.data(), f1.data()};
+      double shifts[4] = {0.0, 0.0, 0.5, 0.0};
+      std::vector<unsigned char> ba((size_t)bw * bs * bh * bs), bb(ba.size());
+      vice_request br{};
+      br.in = reinterpret_cast<const void*>(frames);
+      br.out = ba.data(); br.w = bw; br.h = bh; br.ch = 1; br.scale = bs;
+      br.flags = VICE_REQ_BURST; br.mode = VICE_MODE_EXACT; br.frames = 2; br.shifts = shifts;
+      vr = vice_run(&br);
+      CHECK(vr.status == 0 && (vr.applied & VICE_REQ_BURST));
+      CHECK(vice_upscale_burst(frames, 2, bw, bh, 1, bs, bb.data(), shifts) == 0);
+      CHECK(ba == bb);
+    }
+
+    // Rejections: the entry validates once, before any work.
+    {
+      vice_request bad = r;
+      bad.flags = 0; bad.mode = VICE_MODE_EXACT; bad.scale = 2;
+      bad.in = in.data(); bad.out = a.data();
+      CHECK(vice_run(nullptr).status == -1);
+      bad.in = nullptr;
+      CHECK(vice_run(&bad).status == -1);
+      bad = r; bad.in = in.data(); bad.out = a.data(); bad.flags = VICE_REQ_TILED; bad.mode = VICE_MODE_PSF; bad.scale = 2; bad.sigma = 0.45;
+      CHECK(vice_run(&bad).status == -1);
+      bad = r; bad.in = in.data(); bad.out = a.data(); bad.flags = VICE_REQ_BURST; bad.frames = 0; bad.scale = 2;
+      CHECK(vice_run(&bad).status == -1);
+      bad = r; bad.in = in.data(); bad.out = a.data(); bad.flags = 0; bad.mode = VICE_MODE_EXACT; bad.scale = 5;
+      CHECK(vice_run(&bad).status == -1);
+      bad = r; bad.in = in.data(); bad.out = a.data(); bad.flags = 0; bad.mode = VICE_MODE_PSF; bad.scale = 2;
+      bad.sigma = std::numeric_limits<double>::quiet_NaN();
+      CHECK(vice_run(&bad).status == -1);
+      bad.sigma = 0.45; bad.eps = std::numeric_limits<double>::infinity();
+      CHECK(vice_run(&bad).status == -1);
+      bad = r; bad.in = in.data(); bad.out = a.data(); bad.flags = VICE_REQ_TILED | VICE_REQ_DEPTH16;
+      bad.mode = VICE_MODE_NOISY; bad.scale = 2;
+      CHECK(vice_run(&bad).status == -1);
+    }
   }
 
   // PSF entry (ABI 11 extension): opt-in, waives exact sums, and must reject

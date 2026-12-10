@@ -624,6 +624,150 @@ int vice_upscale_burst(const unsigned char* const* in, int n, int w, int h, int 
   return 0;
 }
 
+namespace {
+template <typename Sample>
+void plane_ranges(const Sample* p, size_t n, int ch, double* out) {
+  const double maxv = sizeof(Sample) == 1 ? 255.0 : 65535.0;
+  for (int c = 0; c < ch; c++) {
+    double lo = maxv, hi = 0.0;
+    for (size_t i = (size_t)c; i < n; i += (size_t)ch) {
+      const double v = (double)p[i];
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    out[c * 2] = lo;
+    out[c * 2 + 1] = hi;
+  }
+}
+
+bool request_fields_ok(const vice_request* r) {
+  if (!r || !r->in || !r->out) return false;
+  if (!dims_fit_int(r->w, r->h, r->scale)) return false;
+  if (r->ch != 1 && r->ch != 3 && r->ch != 4) return false;
+  if (r->scale != 2 && r->scale != 3 && r->scale != 4 && r->scale != 8) return false;
+  if (r->mode != VICE_MODE_EXACT && r->mode != VICE_MODE_NOISY && r->mode != VICE_MODE_PSF)
+    return false;
+  const unsigned all = VICE_REQ_TILED | VICE_REQ_STAGED | VICE_REQ_BURST | VICE_REQ_DEPTH16;
+  if (r->flags & ~all) return false;
+  if (r->frames < 0) return false;
+  // Every double is checked regardless of mode: a non-finite value must never
+  // reach a soft threshold or a blur, even through a field the mode ignores.
+  if (!std::isfinite(r->eps) || r->eps < 0.0) return false;
+  if (!std::isfinite(r->shot_a) || !std::isfinite(r->shot_b) || !std::isfinite(r->shot_k) ||
+      r->shot_a < 0.0 || r->shot_b < 0.0 || r->shot_k < 0.0)
+    return false;
+  if (!std::isfinite(r->sigma) || r->sigma < 0.0) return false;
+  if (!std::isfinite(r->eta2) || r->eta2 < 0.0) return false;
+  return true;
+}
+}  // namespace
+
+vice_result vice_run(const vice_request* r) {
+  vice_result out{-1, -1.0, 0};
+  if (!request_fields_ok(r)) return out;
+
+  const bool tiled = (r->flags & VICE_REQ_TILED) != 0;
+  const bool staged = (r->flags & VICE_REQ_STAGED) != 0;
+  const bool burst = (r->flags & VICE_REQ_BURST) != 0;
+  const bool d16 = (r->flags & VICE_REQ_DEPTH16) != 0;
+  // A ranged shape needs the caller's global clamp range. When omitted, derive
+  // the observation's own per-channel range, which is what the whole-image
+  // entries use and therefore keeps tiled == whole. Derived lazily, inside a
+  // branch that has already validated its shape: a rejected combination (e.g.
+  // DEPTH16 over an 8-bit buffer) must not read the input at all.
+  double derived[8];
+  bool derived_ready = false;
+  auto clamp_for = [&](bool use16) -> const double* {
+    if (r->clamp_lo_hi) return r->clamp_lo_hi;
+    if (!derived_ready) {
+      const size_t samples = (size_t)r->w * r->h * r->ch;
+      if (use16) plane_ranges(static_cast<const uint16_t*>(r->in), samples, r->ch, derived);
+      else plane_ranges(static_cast<const unsigned char*>(r->in), samples, r->ch, derived);
+      derived_ready = true;
+    }
+    return derived;
+  };
+
+  int rc = -1;
+  unsigned applied = (unsigned)r->mode;
+  if (r->mode == VICE_MODE_PSF) {
+    if (tiled || staged || burst || d16) return out;
+    const int iters = r->iters <= 0 ? 24 : r->iters;
+    const double eta2 = r->eta2 <= 0.0 ? 0.5 : r->eta2;
+    rc = vice_upscale_psf(static_cast<const unsigned char*>(r->in), r->w, r->h, r->ch, r->scale,
+                          static_cast<unsigned char*>(r->out), r->sigma, iters, eta2);
+    if (rc == 0) out.residual = vice_psf_last_residual();
+  } else if (r->mode == VICE_MODE_NOISY) {
+    if (burst) return out;
+    if (d16 && (tiled || staged)) return out;  // no tiled 16-bit noisy entry
+    const double eps = r->shot_k > 0.0 ? 0.0 : r->eps;
+    if (d16) {
+      rc = vice_upscale_noisy_u16(static_cast<const uint16_t*>(r->in), r->w, r->h, r->ch, r->scale,
+                                  static_cast<uint16_t*>(r->out), eps);
+    } else if (tiled || r->shot_k > 0.0) {
+      rc = vice_upscale_ranged_noisy(static_cast<const unsigned char*>(r->in), r->w, r->h, r->ch,
+                                     r->scale, static_cast<unsigned char*>(r->out), eps,
+                                     clamp_for(false), r->shot_a, r->shot_b, r->shot_k);
+    } else {
+      rc = vice_upscale_noisy(static_cast<const unsigned char*>(r->in), r->w, r->h, r->ch, r->scale,
+                              static_cast<unsigned char*>(r->out), eps);
+    }
+    if (rc == 0) out.residual = vice_last_residual();
+  } else if (burst) {
+    if (d16 || staged || tiled || (r->scale != 2 && r->scale != 4) || r->frames < 1) return out;
+    const auto* table = static_cast<const unsigned char* const*>(r->in);
+    if (r->frames > INT_MAX / 2) return out;
+    rc = vice_upscale_burst(table, r->frames, r->w, r->h, r->ch, r->scale,
+                            static_cast<unsigned char*>(r->out), r->shifts);
+    if (rc == 0) out.residual = vice_last_residual();
+    applied |= VICE_REQ_BURST;
+  } else if (d16) {
+    if (staged) applied |= VICE_REQ_STAGED;  // the u16 entries stage 4/8 internally
+    if (tiled) {
+      rc = vice_upscale_ranged_u16(static_cast<const uint16_t*>(r->in), r->w, r->h, r->ch, r->scale,
+                                   static_cast<uint16_t*>(r->out), clamp_for(true));
+      applied |= VICE_REQ_TILED;
+    } else {
+      rc = vice_upscale_u16(static_cast<const uint16_t*>(r->in), r->w, r->h, r->ch, r->scale,
+                            static_cast<uint16_t*>(r->out));
+    }
+    applied |= VICE_REQ_DEPTH16;
+    if (rc == 0) out.residual = vice_last_residual();
+  } else if (tiled) {
+    if (staged || r->scale == 8) {
+      rc = vice_upscale_ranged_progressive(static_cast<const unsigned char*>(r->in), r->w, r->h,
+                                           r->ch, r->scale, static_cast<unsigned char*>(r->out),
+                                           clamp_for(false));
+      applied |= VICE_REQ_STAGED;
+    } else {
+      rc = vice_upscale_ranged(static_cast<const unsigned char*>(r->in), r->w, r->h, r->ch,
+                               r->scale, static_cast<unsigned char*>(r->out), clamp_for(false));
+    }
+    applied |= VICE_REQ_TILED;
+    if (rc == 0) out.residual = vice_last_residual();
+  } else if (staged) {
+    rc = vice_upscale_progressive(static_cast<const unsigned char*>(r->in), r->w, r->h, r->ch,
+                                  r->scale, static_cast<unsigned char*>(r->out));
+    applied |= VICE_REQ_STAGED;
+    if (rc == 0) out.residual = vice_last_residual();
+  } else {
+    rc = vice_upscale(static_cast<const unsigned char*>(r->in), r->w, r->h, r->ch, r->scale,
+                      static_cast<unsigned char*>(r->out));
+    if (rc == 0) out.residual = vice_last_residual();
+  }
+
+  out.status = rc;
+  out.applied = applied;
+  if (rc != 0) out.residual = -1.0;
+  return out;
+}
+
+unsigned vice_capabilities(void) {
+  return VICE_CAP_SCALE_2 | VICE_CAP_SCALE_3 | VICE_CAP_SCALE_4 | VICE_CAP_SCALE_8 |
+         VICE_CAP_NOISY | VICE_CAP_PSF | VICE_CAP_DEPTH16 | VICE_CAP_TILED | VICE_CAP_STAGED |
+         VICE_CAP_BURST;
+}
+
 double vice_last_residual(void) { return g_last_residual; }
 
 namespace vice {

@@ -16,8 +16,77 @@ extern "C" {
  * (each worker calls its own thread's functions).
  */
 
-#define VICE_ABI_VERSION 11u /* v11: adds tiled progressive (4x/8x ranged staging) */
+#define VICE_ABI_VERSION 12u /* v12: adds vice_run request entry + capabilities */
 #define VICE_ITERS 4
+
+/* Capability bits returned by vice_capabilities(). */
+#define VICE_CAP_SCALE_2 (1u << 0)
+#define VICE_CAP_SCALE_3 (1u << 1)
+#define VICE_CAP_SCALE_4 (1u << 2)
+#define VICE_CAP_SCALE_8 (1u << 3)
+#define VICE_CAP_NOISY (1u << 4)
+#define VICE_CAP_PSF (1u << 5)
+#define VICE_CAP_DEPTH16 (1u << 6)
+#define VICE_CAP_TILED (1u << 7)
+#define VICE_CAP_STAGED (1u << 8)
+#define VICE_CAP_BURST (1u << 9)
+
+typedef enum vice_mode {
+  VICE_MODE_EXACT = 0,
+  VICE_MODE_NOISY = 1,
+  VICE_MODE_PSF = 2
+} vice_mode;
+
+/* Request flags: hints that select the entry inside the engine. */
+#define VICE_REQ_TILED (1u << 0)
+#define VICE_REQ_STAGED (1u << 1)
+#define VICE_REQ_BURST (1u << 2)
+#define VICE_REQ_DEPTH16 (1u << 3)
+
+/* One request record instead of one C entry per feature combination.
+ *
+ * in/out: 8- or 16-bit planes, interleaved (ch = 1, 3, 4), unless BURST is set
+ *         (then in is a const u8* const* table of `frames` planes and shifts is
+ *         2*frames doubles or NULL for internal registration).
+ * mode:   VICE_MODE_EXACT pins every block sum (the product guarantee);
+ *         VICE_MODE_NOISY waives it with a soft threshold; VICE_MODE_PSF
+ *         declares a Gaussian lens blur and also waives exact sums.
+ * flags:  TILED selects the ranged (caller clamp range) shape, STAGED selects
+ *         progressive staging, DEPTH16 selects 16-bit samples.
+ * Unused fields are ignored; mode-specific parameters must be finite.
+ * PSF: iters <= 0 selects 24, eta2 <= 0 selects 0.5.
+ */
+typedef struct vice_request {
+  const void* in;
+  void* out;
+  int w;
+  int h;
+  int ch;
+  int scale;
+  unsigned flags;
+  vice_mode mode;
+  int frames;          /* burst only: >= 1 */
+  const double* shifts;/* burst only: 2*frames doubles, or NULL */
+  const double* clamp_lo_hi;
+  double eps;
+  double shot_a;
+  double shot_b;
+  double shot_k;
+  double sigma;
+  int iters;
+  double eta2;
+} vice_request;
+
+typedef struct vice_result {
+  int status;          /* 0 success, -1 rejected */
+  double residual;     /* last forward residual in levels, or -1 */
+  unsigned applied;    /* mode + effective flags actually used */
+} vice_result;
+
+/* Unified entry: validates once, dispatches to the matching implementation.
+ * Additive: the per-feature entries below remain available and unchanged. */
+vice_result vice_run(const vice_request* request);
+unsigned vice_capabilities(void);
 
 unsigned vice_abi_version(void);
 
