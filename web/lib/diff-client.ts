@@ -3,8 +3,8 @@
 // It spawns the SAME module as the upscale pool (vice.worker.ts), which handles
 // a {type:"diff"} message. Turbopack emits one bootstrap container per worker
 // module, and a second distinct module made its offline bootstrap unresolvable.
-import type { DiffRequest, DiffReply } from "../workers/vice.worker";
-import { spawnViceWorker } from "./worker-factory";
+import type { DiffRequest, DiffReply } from "../engine/protocol";
+import { spawnViceWorker } from "../engine/worker-factory";
 
 interface Pending {
   resolve: (data: Uint8ClampedArray) => void;

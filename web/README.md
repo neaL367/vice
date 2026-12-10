@@ -11,7 +11,8 @@ bun run dev          # http://localhost:3000
 ```
 
 The engine is a committed WebAssembly build in `public/wasm` (there is no emsdk
-on the deploy target), loaded at runtime by `lib/engine.ts` inside a Web Worker.
+on the deploy target), loaded at runtime by `lib/engine.ts` inside the worker
+(`engine/worker.ts`).
 If you change anything under `core/`, rebuild it and commit both artifacts:
 
 ```bash
@@ -52,14 +53,15 @@ A stale `next start` from an earlier session can still serve old chunks.
 ## Layout
 
 - `app/` — PWA shell, manifest, service-worker registration.
+- `domain/` — shared vocabulary: image/job types and policies; imports nothing.
 - `features/studio/` — the workspace: job state machine, controls, viewport.
-- `lib/` — engine wrapper (WASM, tiling, memory model), PNG I/O, EXIF, verify.
+- `lib/` — platform I/O: PNG codec, EXIF, 16-bit samples, verification, diff.
   16-bit PNG samples are treated as sRGB; a file with non-sRGB gamma, an ICC
   profile, or a transparency chunk is refused with a clear message instead of
   having its colour silently shifted. An eXIf orientation tag rotates the
   full-depth samples before preview, reconstruction and export. 8-bit sources
   stay on the colour-managed canvas path.
-- `workers/vice.worker.ts` — message protocol; one WASM core per worker.
+- `engine/` — facade (plan/execute), memory model, tiling, worker + protocol, WASM bindings.
 
 With **Batch** on, dropping multiple files upscales them one at a time (instead
 of fusing them as a burst) and keeps each result in a tray with its own

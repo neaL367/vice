@@ -100,3 +100,116 @@ export function asSingleReply(msg: unknown, id: number): SingleDone | WorkerErro
   if (m.type === "done" ? ch !== 4 : ch !== 1 && ch !== 3 && ch !== 4) return null;
   return { type: m.type, id, data, w: m.w, h: m.h, residual: m.residual, ms: m.ms };
 }
+
+// --- request envelopes -------------------------------------------------------
+// One definition per message kind, shared by the worker handlers and the
+// dispatch code that builds them. These used to live in the worker entry, which
+// made every client import the worker module (and created a diff-client <->
+// worker cycle).
+import type { Scale } from "../domain/model";
+
+export type DiffRequest = {
+  type: "diff";
+  id: number;
+  input: Uint8ClampedArray;
+  iw: number;
+  ih: number;
+  result: Uint8ClampedArray;
+  rw: number;
+  rh: number;
+};
+
+export type DiffReply = {
+  id: number;
+  data?: Uint8ClampedArray;
+  error?: string;
+};
+
+export type RunMsg = {
+  type: "run";
+  id: number;
+  pixels: Uint8ClampedArray<ArrayBuffer>;
+  w: number;
+  h: number;
+  scale: Scale;
+};
+
+export type BurstMsg = {
+  type: "burst";
+  id: number;
+  frames: Uint8ClampedArray<ArrayBuffer>[];
+  w: number;
+  h: number;
+  scale: Scale;
+};
+
+export type Run16Msg = {
+  type: "run16";
+  id: number;
+  samples: Uint16Array;
+  w: number;
+  h: number;
+  ch: 1 | 3 | 4;
+  scale: Scale;
+};
+
+export type RunNoisyMsg = {
+  type: "runNoisy";
+  id: number;
+  pixels: Uint8ClampedArray<ArrayBuffer>;
+  w: number;
+  h: number;
+  scale: Scale;
+  eps: number;
+};
+
+/** Opt-in PSF-aware reconstruction; the studio declares the lens softness. */
+export type RunPsfMsg = {
+  type: "runPsf";
+  id: number;
+  pixels: Uint8ClampedArray<ArrayBuffer>;
+  w: number;
+  h: number;
+  scale: 2 | 3 | 4;
+  sigma: number;
+};
+
+export type Tile16Msg = {
+  type: "tile16";
+  id: number;
+  tileId: number;
+  samples: Uint16Array;
+  pw: number;
+  ph: number;
+  ch: 1 | 3 | 4;
+  scale: Scale;
+  ranges: Float64Array;
+  vx0: number;
+  vy0: number;
+  vx1: number;
+  vy1: number;
+  px0: number;
+  py0: number;
+};
+
+export type TileMsg = {
+  type: "tile";
+  id: number;
+  tileId: number;
+  pixels: Uint8ClampedArray<ArrayBuffer>;
+  pw: number;
+  ph: number;
+  scale: Scale;
+  ranges: Float64Array;
+  vx0: number;
+  vy0: number;
+  vx1: number;
+  vy1: number;
+  px0: number;
+  py0: number;
+  /** Set for the noise-tolerant path; undefined uses the exact-sum entry. */
+  eps?: number;
+};
+
+export type WorkerRequest =
+  | RunMsg | Run16Msg | RunNoisyMsg | RunPsfMsg | BurstMsg | TileMsg | Tile16Msg | DiffRequest;

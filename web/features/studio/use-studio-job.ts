@@ -2,15 +2,8 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import type { Job, PreciseResult, Scale, StudioImage } from "../../domain/model";
-import {
-  runSingle,
-  runTiled16,
-  runTiled8,
-  type LaneContext,
-  type WorkerDone,
-  type WorkerDone16,
-} from "./lanes";
-import { needsTiling, estimatePeakBytes, estimateBurstPeakBytes, WORKER_RECYCLE_BYTES, ioForChannels } from "../../engine/memory";
+import { planUpscale, executeUpscale, type LaneContext } from "../../engine";
+import { estimatePeakBytes, estimateBurstPeakBytes, WORKER_RECYCLE_BYTES } from "../../engine/memory";
 import {
   lookupPreciseSource,
   readPrecisePng,
@@ -18,7 +11,7 @@ import {
   toDisplayRgba,
 } from "../../lib/precise";
 import { readIsoFromFile, registerIso } from "../../lib/exif";
-import { spawnViceWorker } from "../../lib/worker-factory";
+import { spawnViceWorker } from "../../engine/worker-factory";
 
 const deviceMemoryGB = (nav: Navigator | undefined): number =>
   nav ? ((nav as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) : 8;
@@ -156,19 +149,10 @@ export function useStudioJob() {
     // A 16-bit source rides the same job lifecycle; only the worker call and
     // the export change. Its samples are found by the preview's buffer identity.
     const precise = lookupPreciseSource(input.data);
-    // The 16-bit lane moves ch*2+4 bytes per pixel (samples in/out plus the
-    // RGBA preview); dispatch, lane count and worker recycling must use that
-    // shape, not the RGBA8 default, or the model both refuses jobs it could
-    // run and over-admits lanes for the ones it does.
-    const preciseIo = precise ? ioForChannels(precise.ch) : undefined;
-    // Opt-in noise tolerance: 8-bit, whole-image, no burst, no 16-bit source.
-    const noisyEps = !precise && !frames && opts?.eps && opts.eps > 0 ? opts.eps : 0;
-    // PSF mode is opt-in, mutually exclusive with noise, and only for 8-bit
-    // whole-image runs at 2/3/4x (7x cost, exact sums waived).
-    const psfSigma =
-      !precise && !frames && !noisyEps && scale !== 8 && opts?.softness && opts.softness > 0
-        ? opts.softness
-        : 0;
+    // Which lane, which mode, and whether a mode applies at all is engine
+    // policy: the application states intent and the facade resolves it.
+    const request = { input, precise, frames, scale, noisyEps: opts?.eps, psfSigma: opts?.softness };
+    const plan = planUpscale(request);
     const ctx: LaneContext = {
       workersRef,
       rejectRef,
@@ -183,21 +167,15 @@ export function useStudioJob() {
       // Inside the try: a worker spawn failure must become a job error, not an
       // unhandled rejection that leaves the UI on "Working" forever.
       ensurePool();
-      let done: WorkerDone | WorkerDone16;
+      const done = await executeUpscale(ctx, request, plan, id);
 
-      if (precise && scale !== 8 && needsTiling(input.w, input.h, scale, preciseIo)) {
-        done = await runTiled16(ctx, precise, input, scale, id, preciseIo);
-      } else if (!frames && !precise && !(scale === 8 && noisyEps) &&
-                 needsTiling(input.w, input.h, scale)) {
-        done = await runTiled8(ctx, input, scale, id, noisyEps);
-      } else {
-        done = await runSingle(ctx, input, scale, id, frames, precise, noisyEps, psfSigma);
+      if (plan.route === "whole") {
         // A WASM heap never shrinks, so a worker that just ran a large
         // whole-image job keeps that high-water mark for the tab's lifetime and
         // would invalidate the next run's admission. One respawn is cheaper.
         const peak = frames
           ? estimateBurstPeakBytes(input.w, input.h, scale, frames.length)
-          : estimatePeakBytes(input.w, input.h, scale, preciseIo);
+          : estimatePeakBytes(input.w, input.h, scale, plan.io);
         if (peak > WORKER_RECYCLE_BYTES) {
           const w0 = workersRef.current[0];
           if (w0) {
@@ -228,8 +206,8 @@ export function useStudioJob() {
         precise: preciseResult,
         residual: done.residual,
         ms: done.ms,
-        noisyEps: noisyEps > 0 ? noisyEps : undefined,
-        psfSigma: psfSigma > 0 ? psfSigma : undefined,
+        noisyEps: plan.noisyEps > 0 ? plan.noisyEps : undefined,
+        psfSigma: plan.psfSigma > 0 ? plan.psfSigma : undefined,
       };
     } finally {
       // Lane cleanup owns rejectRef; keep the handle alive for lint's sake.

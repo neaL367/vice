@@ -9,14 +9,14 @@
 // worker pool and a progress callback — nothing in them is React. Keeping them
 // here leaves use-studio-job.ts to own job state and the worker lifecycle.
 
-import type { Scale, StudioImage } from "../../domain/model";
-import { maxTilingLanes, PEAK_CAP_BYTES, type IoShape } from "../../engine/memory";
-import { HALO, TILE, tileSize, channelRanges8, channelRanges16 } from "../../engine/tiling";
-import type { PreciseSource } from "../../lib/precise";
+import type { Scale, StudioImage } from "../domain/model";
+import { maxTilingLanes, PEAK_CAP_BYTES, type IoShape } from "./memory";
+import { HALO, TILE, tileSize, channelRanges8, channelRanges16 } from "./tiling";
+import type { PreciseSource } from "../lib/precise";
 import {
   TileRun,
-} from "../../lib/tile-runner";
-import { asSingleReply, asTileReply8, asTileReply16 } from "../../lib/worker-protocol";
+} from "./tile-runner";
+import { asSingleReply, asTileReply8, asTileReply16 } from "./protocol";
 
 export interface WorkerDone {
   type: "done";
