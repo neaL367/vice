@@ -17,7 +17,12 @@ extern "C" {
  */
 
 #define VICE_ABI_VERSION 12u /* v12: adds vice_run request entry + capabilities */
+/* Experiment hook: normal builds run four IBP passes. Variant builds (the
+ * fundamentals audit) override this with -DVICE_ITERS=n; the default is
+ * unchanged, so shipped output is bit-identical. */
+#ifndef VICE_ITERS
 #define VICE_ITERS 4
+#endif
 
 /* Capability bits returned by vice_capabilities(). */
 #define VICE_CAP_SCALE_2 (1u << 0)

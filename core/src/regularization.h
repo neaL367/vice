@@ -24,7 +24,13 @@ namespace vice {
 // flat from 0.5 to 2.0 and collapses by 3.0, so the shipped value keeps a 6x
 // margin from the cliff. ETA1 (R_freq) stays 0 — H5 killed it.
 inline constexpr double REG_ETA1_DEFAULT = 0.0;
-inline constexpr double REG_ETA2_DEFAULT = 0.50;
+/* Experiment hook: normal builds use 0.50. Variant builds override this with
+ * -DVICE_REG_ETA2=n to measure the penalty's contribution; the default is
+ * unchanged, so shipped output is bit-identical. */
+#ifndef VICE_REG_ETA2
+#define VICE_REG_ETA2 0.50
+#endif
+inline constexpr double REG_ETA2_DEFAULT = VICE_REG_ETA2;
 
 // Killed hypothesis H5 (gated R_freq revival, 2026-10-12, verdict: KILLED).
 // Proposal: re-admit R_freq only where alias evidence is strong and edge

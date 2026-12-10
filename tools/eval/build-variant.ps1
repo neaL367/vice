@@ -4,6 +4,7 @@
 #       -BpKernel Bicubic
 #   powershell -File tools/eval/build-variant.ps1 -Out ... -InitKernel Lanczos4
 #   powershell -File tools/eval/build-variant.ps1 -Out ... -Stage2 2 -Stage4 6 -Stage8 8
+#   powershell -File tools/eval/build-variant.ps1 -Out ... -Iters 0 -Eta2 0
 #
 # The output is a separate core.js; the committed core.js/core.wasm are never
 # touched by an experiment. Score it with:
@@ -16,6 +17,8 @@ param(
   [string]$Stage4 = "",
   [string]$Stage8 = "",
   [string]$KaiserBeta = "6.0",
+  [string]$Iters = "",
+  [string]$Eta2 = "",
   [switch]$Quantizer,
   [switch]$BurstLocal
 )
@@ -56,10 +59,12 @@ $defines = @(
 if ($Stage2 -ne "") { $defines += "-DVICE_STAGE_ITERS_2=$Stage2" }
 if ($Stage4 -ne "") { $defines += "-DVICE_STAGE_ITERS_4=$Stage4" }
 if ($Stage8 -ne "") { $defines += "-DVICE_STAGE_ITERS_8=$Stage8" }
+if ($Iters -ne "") { $defines += "-DVICE_ITERS=$Iters" }
+if ($Eta2 -ne "") { $defines += "-DVICE_REG_ETA2=$Eta2" }
 if ($Quantizer) { $defines += "-DVICE_EXPERIMENT_QUANTIZER=1" }
 if ($BurstLocal) { $defines += "-DVICE_EXPERIMENT_BURST_LOCAL=1" }
 
-Write-Host "Variant: init=$InitKernel bp=$BpKernel stages=$Stage2/$Stage4/$Stage8 beta=$KaiserBeta quantizer=$Quantizer burstLocal=$BurstLocal"
+Write-Host "Variant: init=$InitKernel bp=$BpKernel stages=$Stage2/$Stage4/$Stage8 iters=$Iters eta2=$Eta2 beta=$KaiserBeta quantizer=$Quantizer burstLocal=$BurstLocal"
 em++ -O3 -msimd128 -flto -std=c++20 -I $include @defines @sources `
   -s MODULARIZE=1 -s EXPORT_ES6=1 `
   -s EXPORTED_RUNTIME_METHODS='["HEAPU8","HEAPU16"]' `
