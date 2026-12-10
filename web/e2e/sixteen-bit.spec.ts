@@ -80,7 +80,7 @@ test("16-bit PNG keeps its depth through the studio", async ({ page }) => {
 
   expect(errors).toEqual([]);
 });
-// A 16-bit source large enough to tile takes the ranged 16-bit lane, which is a
+// A 16-bit source large enough to tile takes the tiled 16-bit lane, which is a
 // different code path from the whole-image one: tiles carry the global clamp
 // range so they stitch bit-exactly against a whole-image run. 600x48 (the old
 // fixture) does NOT need tiling — whole-image is cheaper there — so the test
@@ -132,7 +132,7 @@ test("16-bit source wider than a tile reconstructs through the tiled lane", asyn
   expect(errors).toEqual([]);
 });
 // 16-bit grayscale keeps full sample depth, and at this geometry it also takes
-// the tiled lane: the ranged 16-bit entry supports ch = 1 | 3 | 4.
+// the tiled lane: the tiled 16-bit entry supports ch = 1 | 3 | 4.
 test("16-bit grayscale tiles and keeps its depth", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));

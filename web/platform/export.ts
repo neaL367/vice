@@ -4,13 +4,13 @@
 // encoders for PNG/WebP/AVIF/JPEG (with the flattening background), extension
 // derived from the blob the browser actually produced. The UI only asks for an
 // export and surfaces the typed failure.
-import { hasAlpha, type ExportFormat, type PreciseResult, type StudioImage } from "../domain/model";
+import { hasAlpha, type ExportFormat, type Depth16Result, type StudioImage } from "../domain/model";
 import { ViceError } from "../domain/errors";
-import { encodePrecisePng, preciseExportName } from "../lib/precise";
+import { encodeDepth16Png, depth16ExportName } from "../lib/depth16";
 
 export interface ExportRequest {
   image: StudioImage;
-  precise?: PreciseResult;
+  depth16?: Depth16Result;
   name: string;
   scale: number;
   format: ExportFormat;
@@ -39,14 +39,14 @@ function anchorDownload(url: string, filename: string): void {
 }
 
 export async function exportImage(req: ExportRequest): Promise<void> {
-  const { image, precise, name, scale, format, jpegBg } = req;
+  const { image, depth16, name, scale, format, jpegBg } = req;
   const mime = MIME[format];
 
   // 16-bit sources export at full depth; the canvas path would quantise them to
   // 8 bits. PNG only — WebP/JPEG have no 16-bit form.
-  if (precise && format === "png") {
-    const bytes = await encodePrecisePng(precise.samples, precise.w, precise.h, precise.ch);
-    anchorDownload(URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime })), preciseExportName(name, scale));
+  if (depth16 && format === "png") {
+    const bytes = await encodeDepth16Png(depth16.samples, depth16.w, depth16.h, depth16.ch);
+    anchorDownload(URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime })), depth16ExportName(name, scale));
     return;
   }
 

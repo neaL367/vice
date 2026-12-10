@@ -5,7 +5,7 @@
 // inspect message text (the old UI matched `message.startsWith("16-bit")`).
 
 export type ViceErrorCode =
-  /** File could not be decoded or is refused by the precise path. */
+  /** File could not be decoded or is refused by the full-depth path. */
   | "decode"
   /** The requested scale/mode is not supported for this source. */
   | "capability"

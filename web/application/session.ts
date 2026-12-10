@@ -7,7 +7,7 @@
 import type {
   ExportFormat,
   Job,
-  PreciseResult,
+  Depth16Result,
   Scale,
   StudioImage,
 } from "../domain/model";
@@ -28,7 +28,7 @@ import {
   supportsEightX,
 } from "../engine/memory";
 import { decodeImageFile } from "../platform/decode";
-import { toDisplayRgba } from "../lib/precise";
+import { toDisplayRgba } from "../lib/depth16";
 
 export interface SessionOptions {
   scale: Scale;
@@ -42,7 +42,7 @@ export interface SessionOptions {
 export interface BatchItem {
   name: string;
   output: StudioImage;
-  precise?: PreciseResult;
+  depth16?: Depth16Result;
   scale: Scale;
 }
 
@@ -80,7 +80,7 @@ function poolSize(): number {
 
 interface Execution {
   output: StudioImage;
-  precise?: PreciseResult;
+  depth16?: Depth16Result;
   residual: number;
   ms: number;
   noisyEps?: number;
@@ -229,8 +229,8 @@ export class WorkspaceSession {
   accept = (image: StudioImage, name: string) : void => {
     // A scale chosen for the previous image may be illegal here: the 8x
     // availability is depth-aware. Never carry an invalid selection forward.
-    const precise = image.metadata?.precise;
-    const io = precise ? ioForChannels(precise.ch) : undefined;
+    const depth16 = image.metadata?.depth16;
+    const io = depth16 ? ioForChannels(depth16.ch) : undefined;
     const scale = this.state.options.scale;
     const nextScale: Scale =
       scale === 8 && !supportsEightX(image.w, image.h, io) ? 2 : scale;
@@ -251,7 +251,7 @@ export class WorkspaceSession {
     for (const { image } of decoded) {
       if (image.w !== first.image.w || image.h !== first.image.h)
         throw new ViceError("capability", "Burst frames must share dimensions.");
-      if (image.metadata?.precise)
+      if (image.metadata?.depth16)
         throw new ViceError("capability", "16-bit sources can't join a burst yet.");
     }
     this.abandonIfWorking();
@@ -290,8 +290,8 @@ export class WorkspaceSession {
     opts: { eps: number; softness: number },
     id: number,
   ): Promise<Execution> {
-    const precise = input.metadata?.precise;
-    const request = { input, precise, frames, scale, noisyEps: opts.eps, psfSigma: opts.softness };
+    const depth16 = input.metadata?.depth16;
+    const request = { input, depth16, frames, scale, noisyEps: opts.eps, psfSigma: opts.softness };
     const plan = planUpscale(request);
     const ctx: LaneContext = {
       workersRef: { current: this.workers },
@@ -321,10 +321,10 @@ export class WorkspaceSession {
     }
 
     if (done.type === "done16") {
-      const ch = precise?.ch ?? 4;
+      const ch = depth16?.ch ?? 4;
       return {
         output: { data: toDisplayRgba({ samples: done.data, w: done.w, h: done.h, ch }), w: done.w, h: done.h },
-        precise: { samples: done.data, w: done.w, h: done.h, ch },
+        depth16: { samples: done.data, w: done.w, h: done.h, ch },
         residual: done.residual,
         ms: done.ms,
         noisyEps: plan.noisyEps || undefined,
@@ -372,7 +372,7 @@ export class WorkspaceSession {
         this.set({ batch: { done: i, total: decoded.length, name: decoded[i].name } });
         const id = ++this.runId;
         const r = await this.executeOne(decoded[i].image, null, scale, this.optionsFor(decoded[i].image), id);
-        out.push({ name: decoded[i].name, output: r.output, precise: r.precise, scale });
+        out.push({ name: decoded[i].name, output: r.output, depth16: r.depth16, scale });
       }
       this.set({ batchResults: out, notice: null });
     } catch (e) {

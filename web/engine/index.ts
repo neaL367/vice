@@ -6,7 +6,7 @@
 // The workers, tile scheduler, protocol and WASM bindings stay private behind
 // it.
 import type { Scale, StudioImage } from "../domain/model";
-import type { PreciseSource } from "../domain/model";
+import type { Depth16Source } from "../domain/model";
 import { ioForChannels, needsTiling, type IoShape } from "./memory";
 import {
   runSingle,
@@ -35,7 +35,7 @@ export {
 export interface UpscaleRequest {
   input: StudioImage;
   /** Full-depth source when the input came from a 16-bit PNG. */
-  precise?: PreciseSource;
+  depth16?: Depth16Source;
   /** Frames for burst fusion; null for single-image work. */
   frames: StudioImage[] | null;
   scale: Scale;
@@ -63,18 +63,18 @@ export interface UpscalePlan {
  *  - 16-bit and 8-bit tiling are decided by the byte model, not a side cap.
  */
 export function planUpscale(req: UpscaleRequest): UpscalePlan {
-  const io = req.precise ? ioForChannels(req.precise.ch) : undefined;
-  const noisyEps = !req.precise && !req.frames && (req.noisyEps ?? 0) > 0 ? req.noisyEps! : 0;
+  const io = req.depth16 ? ioForChannels(req.depth16.ch) : undefined;
+  const noisyEps = !req.depth16 && !req.frames && (req.noisyEps ?? 0) > 0 ? req.noisyEps! : 0;
   const psfSigma =
-    !req.precise && !req.frames && !noisyEps && req.scale !== 8 && (req.psfSigma ?? 0) > 0
+    !req.depth16 && !req.frames && !noisyEps && req.scale !== 8 && (req.psfSigma ?? 0) > 0
       ? req.psfSigma!
       : 0;
 
   const { input, scale, frames } = req;
   let route: UpscalePlan["route"] = "whole";
-  if (req.precise && scale !== 8 && needsTiling(input.w, input.h, scale, io)) {
+  if (req.depth16 && scale !== 8 && needsTiling(input.w, input.h, scale, io)) {
     route = "tiled16";
-  } else if (!frames && !req.precise && !(scale === 8 && noisyEps) && needsTiling(input.w, input.h, scale)) {
+  } else if (!frames && !req.depth16 && !(scale === 8 && noisyEps) && needsTiling(input.w, input.h, scale)) {
     route = "tiled8";
   }
   return { route, io, noisyEps, psfSigma };
@@ -89,11 +89,11 @@ export function executeUpscale(
 ): Promise<WorkerDone | WorkerDone16> {
   switch (plan.route) {
     case "tiled16":
-      if (!req.precise) throw new Error("engine plan selected 16-bit tiling without a 16-bit source");
-      return runTiled16(ctx, req.precise, req.input, req.scale, id, plan.io);
+      if (!req.depth16) throw new Error("engine plan selected 16-bit tiling without a 16-bit source");
+      return runTiled16(ctx, req.depth16, req.input, req.scale, id, plan.io);
     case "tiled8":
       return runTiled8(ctx, req.input, req.scale, id, plan.noisyEps);
     case "whole":
-      return runSingle(ctx, req.input, req.scale, id, req.frames, req.precise, plan.noisyEps, plan.psfSigma);
+      return runSingle(ctx, req.input, req.scale, id, req.frames, req.depth16, plan.noisyEps, plan.psfSigma);
   }
 }

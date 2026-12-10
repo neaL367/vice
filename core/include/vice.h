@@ -99,7 +99,9 @@ int vice_upscale(const unsigned char* in, int w, int h, int ch, int scale, unsig
 /* Tiled-reconstruction entry: same contract as vice_upscale (scales 2, 3, 4)
  * except the per-channel clamp range is caller-supplied (2×ch doubles:
  * lo,hi per channel) instead of tile-local — keeps tiled runs consistent
- * with whole-image runs. clamp_lo_hi entries must be finite, ordered
+ * with whole-image runs. The exported name keeps the historical `ranged`
+ * spelling because the ABI is frozen; in product language this is the tiled
+ * entry. clamp_lo_hi entries must be finite, ordered
  * (lo ≤ hi) and inside the entry's sample domain: 0..255 for this 8-bit
  * entry, 0..65535 for vice_upscale_ranged_u16. NaN/inf, an inverted range or a
  * value outside that domain returns -1 (it is a caller bug, not a clamp to

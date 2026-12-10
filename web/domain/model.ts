@@ -10,7 +10,7 @@ export type Scale = 2 | 3 | 4 | 8;
 export type ExportFormat = "png" | "webp" | "avif" | "jpeg";
 
 /** A reconstructed plane at full depth (16-bit), kept for export. */
-export interface PreciseResult {
+export interface Depth16Result {
   samples: Uint16Array;
   w: number;
   h: number;
@@ -18,7 +18,7 @@ export interface PreciseResult {
 }
 
 /** Full-depth samples for a 16-bit PNG source. */
-export interface PreciseSource {
+export interface Depth16Source {
   w: number;
   h: number;
   ch: 1 | 3 | 4;
@@ -31,7 +31,7 @@ export interface SourceMetadata {
   /** EXIF PhotographicSensitivity, when the file declared one. */
   iso?: number;
   /** Present for 16-bit PNG sources; the 8-bit preview is derived from it. */
-  precise?: PreciseSource;
+  depth16?: Depth16Source;
 }
 
 /** An 8-bit RGBA display/reconstruction image. */
@@ -55,7 +55,7 @@ export type Job =
       output: StudioImage;
       residual: number;
       ms: number;
-      precise?: PreciseResult;
+      depth16?: Depth16Result;
       /** Non-zero when the result used the opt-in noise path (guarantee waived). */
       noisyEps?: number;
       /** Declared lens softness (LR px) when the PSF path was used; sums waived. */

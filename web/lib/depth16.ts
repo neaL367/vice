@@ -1,4 +1,4 @@
-// The web studio's 16-bit precision path: file in, samples through, file out.
+// The web studio's 16-bit full-depth path: file in, samples through, file out.
 //
 // Canvas getImageData is 8-bit RGBA, so a 16-bit source loses its low byte in
 // the normal decode path. This module keeps the samples at full depth for the
@@ -12,15 +12,14 @@ import {
   type PngChannels,
 } from "./png";
 import { parseExifOrientation } from "./exif";
-import type { PreciseSource } from "../domain/model";
+import type { Depth16Source } from "../domain/model";
 
-
-
-/** Returns null when the file is not a 16-bit PNG or uses a shape the precise
- *  path does not carry (gray+alpha, interlaced); the caller falls back to
- *  canvas. A real decode failure (truncated/oversized/corrupt) propagates:
- *  silently falling back would discard the low byte this path exists to keep. */
-export async function readPrecisePng(file: File): Promise<PreciseSource | null> {
+/** Returns null when the file is not a 16-bit PNG or uses a shape the
+ *  full-depth path does not carry (gray+alpha, interlaced); the caller falls
+ *  back to canvas. A real decode failure (truncated/oversized/corrupt)
+ *  propagates: silently falling back would discard the low byte this path
+ *  exists to keep. */
+export async function readDepth16Png(file: File): Promise<Depth16Source | null> {
   // Read enough of the header to see ancillary chunks before IDAT (ICC/gAMA).
   const head = new Uint8Array(await file.slice(0, 131072).arrayBuffer());
   const hdr = peekPngHeader(head);
@@ -32,20 +31,20 @@ export async function readPrecisePng(file: File): Promise<PreciseSource | null> 
   // it, so route it to the colour-managed canvas path like gray+alpha.
   if (hdr.interlace !== 0) return null;
   // Silently treating a colour-managed source as sRGB would shift its colours.
-  // Refuse the precise path with a reason the picker can show.
+  // Refuse the full-depth path with a reason the picker can show.
   const profileIssue = pngColorProfileIssue(head);
   if (profileIssue)
     throw new Error(`16-bit PNG has ${profileIssue}; re-save it as sRGB without a colour profile.`);
   const img = await decodePng(await file.arrayBuffer());
   if (img.bitDepth !== 16) return null;
-  return orientPrecise(
+  return orientDepth16(
     { w: img.w, h: img.h, ch: img.ch, samples: img.data as Uint16Array },
     parseExifOrientation(pngExifPayload(head) ?? new Uint8Array(0)) ?? 1,
   );
 }
 
 /** Apply the TIFF orientation to full-depth samples before preview/export. */
-export function orientPrecise(src: PreciseSource, orientation: number): PreciseSource {
+export function orientDepth16(src: Depth16Source, orientation: number): Depth16Source {
   const { w, h, ch } = src;
   const rotate = orientation >= 5;
   const ow = rotate ? h : w, oh = rotate ? w : h;
@@ -104,7 +103,7 @@ export function toDisplayRgba(src: {
 }
 
 /** Encode the reconstruction back to a 16-bit PNG at its native channel count. */
-export async function encodePrecisePng(
+export async function encodeDepth16Png(
   samples: Uint16Array,
   w: number,
   h: number,
@@ -113,11 +112,9 @@ export async function encodePrecisePng(
   return encodePng16(w, h, ch, samples);
 }
 
-// --- precise-source registry ------------------------------------------------
-// Removed: the 16-bit samples now travel in StudioImage.metadata.precise, so
-// the application no longer keys them by the preview's buffer identity.
+// --- 16-bit export naming ---------------------------------------------------
 
-export function preciseExportName(name: string, scale: number): string {
+export function depth16ExportName(name: string, scale: number): string {
   const stem = name.replace(/\.[^.]+$/, "") || "image";
   return stem + "-" + scale + "x-16bit.png";
 }

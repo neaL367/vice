@@ -5,7 +5,7 @@
 // metadata so no downstream layer needs buffer-identity registries.
 import type { StudioImage } from "../domain/model";
 import { ViceError } from "../domain/errors";
-import { readPrecisePng, toDisplayRgba } from "../lib/precise";
+import { readDepth16Png, toDisplayRgba } from "../lib/depth16";
 import { readIsoFromFile } from "../lib/exif";
 
 export interface DecodedFile {
@@ -22,14 +22,14 @@ export async function decodeImageFile(file: File): Promise<DecodedFile> {
 
   // 16-bit PNG: canvas would round the samples to 8 bits, which is exactly the
   // precision the 16-bit engine path exists to preserve. Only non-16-bit or
-  // by-design-unsupported shapes fall through (readPrecisePng returns null); a
+  // by-design-unsupported shapes fall through (readDepth16Png returns null); a
   // real failure propagates so the user sees it instead of a silent downgrade.
   if (file.type === "image/png" || file.name.toLowerCase().endsWith(".png")) {
-    const precise = await readPrecisePng(file);
-    if (precise) {
-      const preview = toDisplayRgba(precise);
+    const depth16 = await readDepth16Png(file);
+    if (depth16) {
+      const preview = toDisplayRgba(depth16);
       return {
-        image: { data: preview, w: precise.w, h: precise.h, metadata: { iso, precise } },
+        image: { data: preview, w: depth16.w, h: depth16.h, metadata: { iso, depth16 } },
         name: file.name,
       };
     }

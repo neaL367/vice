@@ -126,7 +126,7 @@ A single-surface comparison workspace:
   2/3/4/8×; the admission model rounds up to 4 / 8 / 9.5 / 10) and
   barely on channel count — 512² at 8× needs ~1.3 GB whether the image is RGBA or
   grayscale. The 768 MB ceiling caps a **whole-image** 8× run at 384 px; larger
-  inputs use 256 px halo tiles through the ranged progressive entry, one lane
+  inputs use 256 px halo tiles through the tiled progressive entry, one lane
   under the cap, so 8× is no longer gated by input size.
   `tools/wasm/mem-check.mjs` re-measures the model and fails if it under-counts.
 - **Control & cancellation:** Scale toggles (2×, 3×, 4×, 8×) with instant job
@@ -157,19 +157,23 @@ vice/
 │  ├─ falsification.md          # every verdict + 20 killed hypotheses
 │  ├─ ref/                      # zero-dependency TS reference (64 tests)
 │  └─ results/                  # benchmark tables (battery, Kodak, full sets)
-├─ core/              # C++20 engine (ABI 10)
-│  ├─ include/vice.h            # C ABI: upscale, progressive, ranged, burst, residual
+├─ core/              # C++20 engine (ABI 12)
+│  ├─ include/vice.h            # C ABI: upscale, tiled, progressive, burst, noisy, PSF
 │  ├─ src/                      # kernels, forward, descriptors, burst,
 │  │                            # regularization, ibp, progressive, color, api
 │  ├─ tests/test_all.cpp        # native gates incl. tile bit-exactness & burst
 │  ├─ apps/vice_upscale.cpp     # PPM CLI (validation bridge)
 │  ├─ wasm-build.sh             # em++ bash build script
 │  └─ wasm-build.ps1            # em++ PowerShell build script (Windows)
-├─ tools/wasm/        # entry.cpp, node smoke test, tiling agreement probe
+├─ tools/wasm/        # entry.cpp, smoke/parity/tiling/memory/characterization, bench
 ├─ web/               # Next.js 16.5 + React 19.3 studio (bun, Turbopack)
 ├─ web/app/           # PWA manifest, viewport metadata, service worker register
-├─ web/features/      # workspace, viewport, controls, export formats
-├─ web/workers/ lib/  # multi-worker pool, engine (tiling, ceilings)
+├─ web/domain/        # shared vocabulary: image/job types, policy, typed errors
+├─ web/engine/        # plan/execute facade, tiling, memory model, worker protocol
+├─ web/application/   # workspace session: job lifecycle, options, batch, errors
+├─ web/platform/      # decode/export adapters: canvas, 16-bit PNG, encoders
+├─ web/features/      # React studio: workspace, viewport, controls, dropzone
+├─ web/lib/           # codecs and pure helpers: PNG, EXIF, 16-bit samples, verify
 └─ tools/eval/data/   # gitignored datasets (Kodak, Set5/14, BSD100, Urban100)
 ```
 

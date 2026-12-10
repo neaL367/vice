@@ -25,7 +25,7 @@ export interface DockActions {
 // renders processing state; it never derives support rules or dimensions.
 export function Controls({ model, actions }: { model: DockModel; actions: DockActions }) {
   const {
-    scale, exportFormat, jpegBg, precise, noiseIso, noiseOn, noisy, psfSigma: psf,
+    scale, exportFormat, jpegBg, depth16, noiseIso, noiseOn, noisy, psfSigma: psf,
     softness, canSoftness, batchMode, inDims, outDims, canUse8, isBurst, canRun,
     working, canDownload,
   } = model;
@@ -133,7 +133,7 @@ export function Controls({ model, actions }: { model: DockModel; actions: DockAc
               softness σ {psf.toFixed(2)} · sums waived
             </span>
           )}
-          {precise && (
+          {depth16 && (
             <span
               className="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10.5px] font-medium tracking-wide text-[#a8a29e]"
               title="16-bit source: PNG download keeps full sample depth"

@@ -3,7 +3,7 @@
 //
 // Exercises the modules the studio uses for 16-bit sources, end to end and
 // without external tools: encodePng16 -> decodePng -> vice_upscale_u16 ->
-// encodePrecisePng -> decodePng, asserting exact 16-bit block sums, a forward
+// encodeDepth16Png -> decodePng, asserting exact 16-bit block sums, a forward
 // residual under 1e-5, and byte-exact re-encoding.
 //
 // The decoder was separately cross-checked against ffmpeg's rgb48le output on a
@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { encodePng16, decodePng, peekPngHeader, pngColorProfileIssue } from "../../web/lib/png.ts";
-import { encodePrecisePng, toDisplayRgba, orientPrecise } from "../../web/lib/precise.ts";
+import { encodeDepth16Png, toDisplayRgba, orientDepth16 } from "../../web/lib/depth16.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WASM = path.join(HERE, "../../web/public/wasm/core.js");
@@ -127,13 +127,13 @@ for (let by = 0; by < LH; by++)
       sumErr = Math.max(sumErr, Math.abs(sum - S * S * samples[(by * LW + bx) * CH + c]));
     }
 
-const exported = await encodePrecisePng(out, ow, oh, 3);
+const exported = await encodeDepth16Png(out, ow, oh, 3);
 const roundTrip = await decodePng(exported);
 let exportMismatch = 0;
 for (let i = 0; i < out.length; i++) if (roundTrip.data[i] !== out[i]) exportMismatch++;
 const preview = toDisplayRgba({ samples: out, w: ow, h: oh, ch: 3 });
 
-// A non-sRGB gAMA chunk must be detected so the precise path can refuse the
+// A non-sRGB gAMA chunk must be detected so the depth16 path can refuse the
 // file instead of silently shifting its colours.
 const badGamma = new Uint8Array(8 + 12 + 4);
 badGamma.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
@@ -146,7 +146,7 @@ const checks = [
   [
     "EXIF orientation 6 rotates full-depth samples",
     (() => {
-      const r = orientPrecise({ w: 2, h: 1, ch: 1, samples: Uint16Array.from([100, 200]) }, 6);
+      const r = orientDepth16({ w: 2, h: 1, ch: 1, samples: Uint16Array.from([100, 200]) }, 6);
       return r.w === 1 && r.h === 2 && r.samples[0] === 100 && r.samples[1] === 200;
     })(),
   ],

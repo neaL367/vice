@@ -2,7 +2,8 @@
 //
 // Splitting is a memory-model decision (see memory.ts); this module only owns
 // the grid facts: cell size per scale, halo, padded size, tile count, and the
-// per-channel clamp range the ranged ABI entries need for exact stitching.
+// per-channel clamp range the tiled ABI entries (`vice_upscale_ranged*`, named
+// for the caller clamp range) need for exact stitching.
 
 export const TILE = 512;
 // 8x stages 2->4->8 in float64; a 512px padded tile already exceeds the 768MB

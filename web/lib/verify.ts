@@ -6,7 +6,7 @@
 // is testable in the UI instead of only in the test suite.
 //
 // Works in the sample units of the data it is given: 8-bit RGBA for the default
-// path, 16-bit samples for the precise path.
+// path, 16-bit samples for the full-depth path.
 
 export interface VerifyImage8 {
   data: Uint8ClampedArray | Uint8Array;

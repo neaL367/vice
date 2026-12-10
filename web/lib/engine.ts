@@ -96,7 +96,7 @@ export async function upscaleTile(
   vy1: number,
   px0: number,
   py0: number,
-  /** When set, the tile runs the noise-tolerant ranged entry instead (8x has no noisy entry). */
+  /** When set, the tile runs the noise-tolerant tiled entry instead (8x has no noisy entry). */
   eps?: number,
 ): Promise<{ data: Uint8ClampedArray<ArrayBuffer>; validW: number; validH: number; residual: number }> {
   const c = await load();
@@ -265,7 +265,7 @@ export async function upscaleImagePsf(
  * every s×s output block sums to s² × the source sample at 16-bit granularity.
  *
  * Whole-image entry; RGB/RGBA and grayscale sources that need tiling go through
- * the ranged 16-bit lane (upscaleTile16). A source whose peak working set
+ * the tiled 16-bit lane (upscaleTile16). A source whose peak working set
  * exceeds the ceiling is refused with guidance rather than silently dropped to
  * the 8-bit path, which would discard the low byte this path exists to keep.
  */
@@ -324,8 +324,7 @@ export async function upscaleImage16(
 // 16-bit tiled entry (ABI v7). Mirrors upscaleTile: the caller supplies the
 // GLOBAL per-channel clamp range (in 16-bit sample units) so tiles stitch
 // bit-exactly against a whole-image run, and only the valid region is returned.
-/** Core-dependent body, exported so tiling can be tested without a browser. */
-export function tile16WithCore(
+function tile16WithCore(
   c: ViceCore,
   samples: Uint16Array,
   pw: number,
@@ -422,7 +421,7 @@ export async function upscaleImageNoisy(
       `8× needs an input ≤${EIGHT_X_MAX_SIDE}px on the long side (this one is ${Math.max(w, h)}px). Use a smaller image or 4×.`,
     );
   // Whole-image entry. Large inputs are routed through the tiled lane by the
-  // studio, which passes eps to the ranged noisy export (upscaleTile), so this
+  // studio, which passes eps to the tiled noisy export (upscaleTile), so this
   // path only sees geometries that fit the whole-image memory ceiling.
   const peak = estimatePeakBytes(w, h, scale);
   if (peak > PEAK_CAP_BYTES)

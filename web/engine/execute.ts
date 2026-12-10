@@ -12,7 +12,7 @@
 import type { Scale, StudioImage } from "../domain/model";
 import { maxTilingLanes, PEAK_CAP_BYTES, type IoShape } from "./memory";
 import { HALO, TILE, tileSize, channelRanges8, channelRanges16 } from "./tiling";
-import type { PreciseSource } from "../domain/model";
+import type { Depth16Source } from "../domain/model";
 import {
   TileRun,
 } from "./tile-runner";
@@ -195,7 +195,7 @@ export interface TileJob16 {
 
 export async function runTiled16(
   ctx: LaneContext,
-  precise: PreciseSource,
+  depth16: Depth16Source,
   input: StudioImage,
   scale: Scale,
   id: number,
@@ -206,10 +206,10 @@ export async function runTiled16(
   const h = input.h;
   const ow = w * scale;
   const oh = h * scale;
-  // The ranged 16-bit entry takes ch = 1 | 3 | 4 (same surface as the whole
+  // The tiled 16-bit entry takes ch = 1 | 3 | 4 (same surface as the whole
   // image entry), so grayscale tiles too.
-  const ch = precise.ch;
-  const ranges = channelRanges16(precise.samples, ch);
+  const ch = depth16.ch;
+  const ranges = channelRanges16(depth16.samples, ch);
 
   const jobs: TileJob16[] = [];
   let tileId = 0;
@@ -256,7 +256,7 @@ export async function runTiled16(
         const samples = new Uint16Array(job.pw * job.ph * ch);
         for (let y = 0; y < job.ph; y++) {
           const from = ((job.py0 + y) * w + job.px0) * ch;
-          samples.set(precise.samples.subarray(from, from + job.pw * ch), y * job.pw * ch);
+          samples.set(depth16.samples.subarray(from, from + job.pw * ch), y * job.pw * ch);
         }
         worker.postMessage(
           {
@@ -320,7 +320,7 @@ export async function runSingle(
   scale: Scale,
   id: number,
   frames: StudioImage[] | null,
-  precise: PreciseSource | undefined,
+  depth16: Depth16Source | undefined,
   noisyEps: number,
   psfSigma: number,
 ): Promise<WorkerDone | WorkerDone16> {
@@ -400,12 +400,12 @@ export async function runSingle(
         { type: "burst", id, frames: copies, w: input.w, h: input.h, scale },
         { transfer: copies.map((c) => c.buffer) },
       );
-    } else if (precise) {
+    } else if (depth16) {
       // Copy before transferring: the registry must survive a re-run at another
       // scale, and postMessage would detach the original buffer.
-      const copy = new Uint16Array(precise.samples);
+      const copy = new Uint16Array(depth16.samples);
       worker.postMessage(
-        { type: "run16", id, samples: copy, w: input.w, h: input.h, ch: precise.ch, scale },
+        { type: "run16", id, samples: copy, w: input.w, h: input.h, ch: depth16.ch, scale },
         { transfer: [copy.buffer] },
       );
     } else if (noisyEps > 0) {

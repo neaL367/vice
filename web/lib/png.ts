@@ -39,7 +39,7 @@ function hasPngSignature(bytes: Uint8Array): boolean {
 /**
  * Detect colour metadata this decoder does not apply. The engine reconstructs
  * sRGB levels; an ICC profile, non-sRGB gamma, or transparency chunk would be
- * silently ignored, so callers can refuse the precise path with a clear reason.
+ * silently ignored, so callers can refuse the full-depth path with a clear reason.
  */
 export function pngColorProfileIssue(bytes: Uint8Array): string | null {
   let off = 8;
@@ -205,7 +205,7 @@ export async function decodePng(input: ArrayBuffer | Uint8Array): Promise<PngIma
   const bpp = ch * bytesPerSample;          // filter unit
   const stride = w * bpp;
   if (!Number.isSafeInteger((stride + 1) * h)) throw new Error("PNG dimensions overflow");
-  // Hard bound on the decoded plane: the precise path keeps samples AND a
+  // Hard bound on the decoded plane: the full-depth path keeps samples AND a
   // preview on the main thread, and the worker memory model does not cover it.
   const MAX_DECODED_BYTES = 256 * 1024 * 1024;
   if ((stride + 1) * h > MAX_DECODED_BYTES) throw new Error("PNG is too large to decode in the studio");

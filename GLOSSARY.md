@@ -31,6 +31,13 @@
 
 - **Tile**: fixed output partition (512 px source cells) with a halo, rendered by
   one worker; tiles stitch bit-exactly against a whole-image run (scales 2/3/4).
+- **Tiled entry**: an ABI function that accepts the global per-channel clamp
+  range so a tile reproduces the whole-image result bit-exactly. Exported names
+  keep the historical `ranged` spelling (`vice_upscale_ranged*`) because the ABI
+  is frozen; product and web code call it the tiled lane.
+- **Depth16 path**: the full-depth 16-bit PNG source/result lane. Samples stay
+  at 16 bits through decode, reconstruction and export; the 8-bit preview is
+  derived for display only. This is the former internal `precise` naming.
 - **Lane**: one worker slot running a tile (or a whole-image job). The lane count
   is bounded by the memory model, not by the CPU count alone.
 - **Halo**: extra input pixels beyond the owned tile needed for kernel support +

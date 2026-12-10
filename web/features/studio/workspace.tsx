@@ -55,7 +55,7 @@ export function Workspace() {
   function download(r: DownloadRequest) {
     void exportImage({
       image: r.output,
-      precise: r.precise,
+      depth16: r.depth16,
       name: r.name,
       scale: r.scale,
       format: options.exportFormat,
@@ -420,7 +420,7 @@ function ActiveWorkspace({
             cancel: session.cancel,
             download: () => {
               if (job.kind === "done")
-                download({ name: job.name, output: job.output, scale: job.scale, precise: job.precise });
+                download({ name: job.name, output: job.output, scale: job.scale, depth16: job.depth16 });
             },
             verify: job.kind === "done" ? runVerify : undefined,
             verifyText,
