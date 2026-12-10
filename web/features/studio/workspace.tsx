@@ -4,22 +4,25 @@ import { useEffect, useRef, useState } from "react";
 import { Controls } from "./controls";
 import { Dropzone } from "./dropzone";
 import { ImageStage } from "./image-stage";
-import { hasAlpha, type ExportFormat, type PreciseResult, type Scale, type StudioImage } from "../../domain/model";
-import { encodePrecisePng, preciseExportName } from "../../lib/precise";
-import { verifyBlockSums, verifyBlockSums16 } from "../../lib/verify";
+import type { StudioImage } from "../../domain/model";
 import { useView } from "./use-view";
-import { supportsEightX, ioForChannels } from "../../engine/memory";
 import { useWorkspaceSession } from "../../application/use-workspace-session";
-import type { BatchItem, SessionOptions } from "../../application/session";
+import {
+  buildDockModel,
+  verifyResult,
+  type DownloadRequest,
+  type WorkingJob,
+} from "../../application/selectors";
+import type { SessionState, WorkspaceSession } from "../../application/session";
+import { exportImage } from "../../platform/export";
 
-// Workspace owns job + view state. Layout pinning:
+// Workspace is composition only: the session owns workflow, options and
+// errors; the viewport owns its local geometry; this file wires them and
+// renders. Layout pinning:
 // - the measured box fills the area; canvas never positions chrome;
 // - toolbar, labels, status are SIBLINGS of the box, anchored to this
 //   relative container (the app viewport area), never to image content;
 // - the dock sits below in normal flow and can never cover the image.
-//
-// React notes: plain components by design — the React Compiler (enabled in
-// next.config.ts) owns memoization. No manual useMemo/useCallback here.
 export function Workspace() {
   const { state, session } = useWorkspaceSession();
   const { job, options, notice, batch, batchResults, sourceId } = state;
@@ -49,94 +52,20 @@ export function Workspace() {
     return () => window.removeEventListener("paste", onPaste);
   }, []);
 
-  async function download(out: StudioImage, name: string, s: number, precise?: PreciseResult) {
-    const exportFormat = options.exportFormat;
-    const mime =
-      exportFormat === "webp"
-        ? "image/webp"
-        : exportFormat === "avif"
-          ? "image/avif"
-          : exportFormat === "jpeg"
-            ? "image/jpeg"
-            : "image/png";
-    // Browsers may not implement every encoder; the blob.type check below names
-    // the file after what was actually produced, never the requested format.
-    const quality =
-      exportFormat === "jpeg" ? 0.92 : exportFormat === "webp" ? 0.95 : exportFormat === "avif" ? 0.9 : undefined;
-    const needBg = exportFormat === "jpeg" && hasAlpha(out);
-    try {
-      // 16-bit sources export at full depth; the canvas path below would
-      // quantise them to 8 bits. PNG only — WebP/JPEG have no 16-bit form.
-      if (precise && exportFormat === "png") {
-        const bytes = await encodePrecisePng(precise.samples, precise.w, precise.h, precise.ch);
-        const pngBlob = new Blob([bytes as BlobPart], { type: "image/png" });
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(pngBlob);
-        a.download = preciseExportName(name, s);
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-        return;
-      }
-      let blob: Blob | null = null;
-      if (typeof OffscreenCanvas === "function") {
-        const stage = new OffscreenCanvas(out.w, out.h);
-        const ctx = stage.getContext("2d")!;
-        if (needBg) {
-          // putImageData writes alpha verbatim (no composite), so alpha is
-          // composited over the chosen background via the source-over draw.
-          ctx.fillStyle = options.jpegBg === "black" ? "#000000" : "#ffffff";
-          ctx.fillRect(0, 0, out.w, out.h);
-          const tmp = new OffscreenCanvas(out.w, out.h);
-          tmp.getContext("2d")!.putImageData(new ImageData(out.data, out.w, out.h), 0, 0);
-          ctx.drawImage(tmp, 0, 0);
-        } else {
-          ctx.putImageData(new ImageData(out.data, out.w, out.h), 0, 0);
-        }
-        blob = await stage.convertToBlob({ type: mime, quality });
-      } else {
-        const c = document.createElement("canvas");
-        c.width = out.w;
-        c.height = out.h;
-        const ctx = c.getContext("2d")!;
-        if (needBg) {
-          ctx.fillStyle = options.jpegBg === "black" ? "#000000" : "#ffffff";
-          ctx.fillRect(0, 0, out.w, out.h);
-          const tmp = document.createElement("canvas");
-          tmp.width = out.w;
-          tmp.height = out.h;
-          tmp.getContext("2d")!.putImageData(new ImageData(out.data, out.w, out.h), 0, 0);
-          ctx.drawImage(tmp, 0, 0);
-        } else {
-          ctx.putImageData(new ImageData(out.data, out.w, out.h), 0, 0);
-        }
-        blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, mime, quality));
-      }
-      if (!blob) {
-        session.reportFailure(
-          "export",
-          "Export failed — the result likely exceeds this device's canvas limits. Try a smaller scale.",
-        );
-        return;
-      }
-      // Name the file after what the browser actually produced: a canvas that
-      // rejects the requested MIME silently falls back to PNG, and a .webp
-      // containing PNG bytes is a trap for the next tool.
-      const actualExt =
-        blob.type === "image/webp" ? "webp" : blob.type === "image/avif" ? "avif" :
-        blob.type === "image/jpeg" ? "jpg" : "png";
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = name.replace(/\.[^.]+$/, "") + `-${s}x.${actualExt}`;
-      // Some browsers only honor click() on an attached anchor.
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    } catch {
-      session.reportFailure("export", "Export failed — try a smaller scale or the PNG format.");
-    }
+  function download(r: DownloadRequest) {
+    void exportImage({
+      image: r.output,
+      precise: r.precise,
+      name: r.name,
+      scale: r.scale,
+      format: options.exportFormat,
+      jpegBg: options.jpegBg,
+    }).catch((e) =>
+      session.reportFailure(
+        "export",
+        e instanceof Error ? e.message : "Export failed — try a smaller scale or the PNG format.",
+      ),
+    );
   }
 
   if (job.kind === "idle") {
@@ -155,7 +84,7 @@ export function Workspace() {
         )}
         <BatchTray
           items={batchResults}
-          onDownload={(r) => download(r.output, r.name, r.scale, r.precise)}
+          onDownload={(r) => download(r)}
         />
       </div>
     );
@@ -178,75 +107,35 @@ export function Workspace() {
   return (
     <ActiveWorkspace
       key={`${sourceId}-${job.name}-${input.w}x${input.h}-${frameCount}`}
+      state={state}
       input={input}
-      job={job}
-      options={options}
-      setScale={session.setScale}
-      setExportFormat={session.setExportFormat}
-      setJpegBg={session.setJpegBg}
-      setNoiseOn={session.setNoiseOn}
-      setSoftness={session.setSoftness}
-      setBatchMode={session.setBatchMode}
-      pickError={pickError}
-      onPickFiles={(fs) => {
-        void session.openFiles(fs);
-      }}
-      onReset={() => {
-        session.reset();
-      }}
+      session={session}
       download={download}
-      upscale={() => session.upscale()}
-      onCancel={() => session.cancel()}
-      batch={batch}
-      batchResults={batchResults}
-      onDownloadOne={(r) => download(r.output, r.name, r.scale, r.precise)}
     />
   );
 }
 
 function ActiveWorkspace({
+  state,
   input,
-  job,
-  options,
-  setScale,
-  setExportFormat,
-  setJpegBg,
-  setNoiseOn,
-  setSoftness,
-  setBatchMode,
-  pickError,
-  onPickFiles,
-  onReset,
+  session,
   download,
-  upscale,
-  onCancel,
-  batch,
-  batchResults,
-  onDownloadOne,
 }: {
+  state: SessionState;
   input: StudioImage;
-  job: Exclude<ReturnType<typeof useWorkspaceSession>["state"]["job"], { kind: "idle" }>;
-  options: SessionOptions;
-  setScale: (s: Scale) => void;
-  setExportFormat: (f: ExportFormat) => void;
-  setJpegBg: (bg: "white" | "black") => void;
-  setNoiseOn: (on: boolean) => void;
-  setSoftness: (v: number) => void;
-  setBatchMode: (on: boolean) => void;
-  pickError: string | null;
-  onPickFiles: (fs: File[]) => void;
-  onReset: () => void;
-  download: (out: StudioImage, name: string, s: number, precise?: PreciseResult) => void;
-  upscale: () => Promise<void>;
-  onCancel: () => void;
-  batch: { done: number; total: number; name: string } | null;
-  batchResults: BatchItem[];
-  onDownloadOne: (r: BatchItem) => void;
+  session: WorkspaceSession;
+  download: (r: DownloadRequest) => void;
 }) {
-  const scale = options.scale;
+  // The workspace renders this component only after the idle branch.
+  const job = state.job as WorkingJob;
+  const options = state.options;
   const result = job.kind === "done" ? job.output : null;
   const working = job.kind === "working";
   const framesN = job.frames?.length ?? 1;
+  // Workflow state comes from the session; only presentation state is local.
+  const batch = state.batch;
+  const batchResults = state.batchResults;
+  const pickError = state.notice?.message ?? null;
   const [viewMode, setViewMode] = useState<"split" | "diff">("split");
   // A verification describes ONE result, so it is stored with the key of the
   // result it was run on and displayed only while that result is still shown.
@@ -256,46 +145,11 @@ function ActiveWorkspace({
     job.kind === "done" ? `${job.scale}:${job.output.w}x${job.output.h}:${job.ms}` : null;
   const [verify, setVerify] = useState<{ key: string; text: string } | null>(null);
   const verifyText = verify && verify.key === resultKey ? verify.text : null;
-  // Opt-in noise tolerance. Deliberately NOT auto-armed: the ISO -> eps constant
-  // is not calibrated against real camera files yet, so turning the mode on
-  // automatically could cost fidelity on a clean frame. One click arms it, and
-  // the dock states the eps it will use.
-  //
-  // Both live here rather than in Workspace: this component is keyed per image
-  // (see the key on <ActiveWorkspace>), so a new upload remounts it and the
-  // "off by default" invariant needs no effect to enforce. Deriving the ISO per
-  // render is a WeakMap lookup.
-  // Source facts travel on the image itself (no buffer-identity registries).
-  const noiseIso = input.metadata?.iso ?? null;
-  const preciseSrc = input.metadata?.precise;
-  const preciseIo = preciseSrc ? ioForChannels(preciseSrc.ch) : undefined;
-
-  // The guarantee, measured on the result the user is looking at. Noise-mode
-  // results are expected to fail it (that path waives it), so the readout is
-  // descriptive rather than a pass/fail claim.
+  // The guarantee, measured on the result the user is looking at. The
+  // application layer formats the report (including the waived-sums modes).
   function runVerify() {
     if (job.kind !== "done" || !resultKey) return;
-    let text: string;
-    if (job.precise && preciseSrc) {
-      const r = verifyBlockSums16(
-        { data: job.precise.samples, w: job.precise.w, h: job.precise.h },
-        { data: preciseSrc.samples, w: preciseSrc.w, h: preciseSrc.h, ch: preciseSrc.ch },
-        job.scale,
-      );
-      text = r.exact
-        ? `exact · ${r.blocks.toLocaleString()} blocks`
-        : `${r.off.toLocaleString()}/${r.blocks.toLocaleString()} off · max ${r.maxDelta.toFixed(1)}`;
-    } else {
-      const r = verifyBlockSums(job.output, input, job.scale, 4);
-      // Noise and PSF results deliberately waive exact sums: always report the
-      // measured deviation rather than an "exact" badge that would be false.
-      text = job.noisyEps || job.psfSigma
-        ? `${r.off.toLocaleString()}/${r.blocks.toLocaleString()} off · max ${r.maxDelta.toFixed(2)}`
-        : r.exact
-          ? `exact · ${r.blocks.toLocaleString()} blocks`
-          : `${r.off.toLocaleString()}/${r.blocks.toLocaleString()} off · max ${r.maxDelta.toFixed(2)}`;
-    }
-    setVerify({ key: resultKey, text });
+    setVerify({ key: resultKey, text: verifyResult(job, input) });
   }
   const {
     attachBox,
@@ -326,10 +180,6 @@ function ActiveWorkspace({
   // Accept new images anywhere in the active view: drag-drop + file pickers
   // keep working after the first upload. Paste is single-owned by Workspace
   // (exactly one window listener) — never subscribe here again.
-  const pickRef = useRef(onPickFiles);
-  useEffect(() => {
-    pickRef.current = onPickFiles;
-  }, [onPickFiles]);
   const dragDepth = useRef(0);
   const [dragOver, setDragOver] = useState(false);
 
@@ -364,14 +214,14 @@ function ActiveWorkspace({
         dragDepth.current = 0;
         setDragOver(false);
         const fs = imageFiles(e.dataTransfer);
-        if (fs.length > 0) pickRef.current(fs);
+        if (fs.length > 0) void session.openFiles(fs);
       }}
     >
       {/* Slim header: brand · file meta · status · zoom */}
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[#2a2724] bg-[#0e0d0c]/90 px-3 py-2 backdrop-blur sm:px-5">
         <div className="flex min-w-0 items-center gap-2.5">
           <button
-            onClick={onReset}
+            onClick={() => session.reset()}
             title="Back to start"
             aria-label="Back to start"
             className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#f5f4f0] text-[14px] font-semibold text-[#0e0d0c]"
@@ -484,7 +334,7 @@ function ActiveWorkspace({
               onChange={(e) => {
                 const fs = [...(e.target.files ?? [])];
                 e.target.value = "";
-                if (fs.length > 0) pickRef.current(fs);
+                if (fs.length > 0) void session.openFiles(fs);
               }}
             />
           </label>
@@ -556,44 +406,26 @@ function ActiveWorkspace({
             {pickError}
           </p>
         )}
-        <BatchTray items={batchResults} onDownload={onDownloadOne} />
+        <BatchTray items={batchResults} onDownload={download} />
         <Controls
-          scale={scale}
-          setScale={setScale}
-          exportFormat={options.exportFormat}
-          setExportFormat={setExportFormat}
-          jpegBg={options.jpegBg}
-          setJpegBg={setJpegBg}
-          precise={job.kind === "done" && Boolean(job.precise)}
-          noiseIso={framesN > 1 || preciseSrc ? null : noiseIso}
-          noiseOn={options.noiseOn}
-          setNoiseOn={setNoiseOn}
-          noisy={job.kind === "done" && Boolean(job.noisyEps)}
-          psf={job.kind === "done" ? job.psfSigma : undefined}
-          softness={options.softness}
-          setSoftness={setSoftness}
-          canSoftness={framesN === 1 && !preciseSrc && scale !== 8}
-          batchMode={options.batchMode}
-          setBatchMode={setBatchMode}
-          inDims={`${input.w}×${input.h}`}
-          outDims={
-            job.kind === "done" && job.scale === scale
-              ? `${job.output.w}×${job.output.h}`
-              : `${input.w * scale}×${input.h * scale}`
-          }
-          canUse8={supportsEightX(input.w, input.h, preciseIo)}
-          isBurst={framesN > 1}
-          canRun={job.kind === "ready" || job.kind === "done" || job.kind === "error"}
-          working={working}
-          canDownload={job.kind === "done"}
-          onUpscale={() => void upscale()}
-          onCancel={onCancel}
-          onDownload={() => {
-            if (job.kind === "done") download(job.output, job.name, job.scale, job.precise);
+          model={buildDockModel(job, input, options)}
+          actions={{
+            setScale: session.setScale,
+            setExportFormat: session.setExportFormat,
+            setJpegBg: session.setJpegBg,
+            setNoiseOn: session.setNoiseOn,
+            setSoftness: session.setSoftness,
+            setBatchMode: session.setBatchMode,
+            upscale: () => void session.upscale(),
+            cancel: session.cancel,
+            download: () => {
+              if (job.kind === "done")
+                download({ name: job.name, output: job.output, scale: job.scale, precise: job.precise });
+            },
+            verify: job.kind === "done" ? runVerify : undefined,
+            verifyText,
+            pickFiles: (fs) => void session.openFiles(fs),
           }}
-          onVerify={job.kind === "done" ? runVerify : undefined}
-          verifyText={verifyText}
-          onPickFiles={onPickFiles}
         />
       </div>
       {dragOver && (
@@ -613,8 +445,8 @@ function BatchTray({
   items,
   onDownload,
 }: {
-  items: { name: string; output: StudioImage; precise?: PreciseResult; scale: Scale }[];
-  onDownload: (r: { name: string; output: StudioImage; precise?: PreciseResult; scale: Scale }) => void;
+  items: DownloadRequest[];
+  onDownload: (r: DownloadRequest) => void;
 }) {
   if (items.length === 0) return null;
   return (

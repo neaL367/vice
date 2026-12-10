@@ -56,7 +56,8 @@ A stale `next start` from an earlier session can still serve old chunks.
 - `domain/` — shared vocabulary: image/job types and policies; imports nothing.
 - `application/` — the workspace session: job lifecycle, options, batch, typed errors.
 - `features/studio/` — React components: workspace, dock, viewport, dropzone.
-- `lib/` — platform I/O: PNG codec, EXIF, 16-bit samples, verification, diff.
+- `platform/` — decode/export adapters: canvas + 16-bit PNG, EXIF metadata, encoders.
+- `lib/` — codecs and pure helpers: PNG, EXIF parsing, 16-bit samples, verify, diff.
   16-bit PNG samples are treated as sRGB; a file with non-sRGB gamma, an ICC
   profile, or a transparency chunk is refused with a clear message instead of
   having its colour silently shifted. An eXIf orientation tag rotates the

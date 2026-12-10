@@ -2,77 +2,37 @@
 
 import type { ExportFormat, Scale } from "../../domain/model";
 import { epsFromIso } from "../../domain/policy";
+import type { DockModel } from "../../application/selectors";
 
 // One bottom dock: scale · dims · upscale · download · new image.
 // Dark card, hairline border, single primary action.
-export function Controls({
-  scale,
-  setScale,
-  exportFormat,
-  setExportFormat,
-  jpegBg,
-  setJpegBg,
-  precise,
-  noiseIso,
-  noiseOn,
-  setNoiseOn,
-  noisy,
-  psf,
-  softness,
-  setSoftness,
-  canSoftness,
-  batchMode,
-  setBatchMode,
-  inDims,
-  outDims,
-  canUse8,
-  isBurst,
-  canRun,
-  working,
-  canDownload,
-  onUpscale,
-  onCancel,
-  onDownload,
-  onVerify,
-  verifyText,
-  onPickFiles,
-}: {
-  scale: Scale;
+export interface DockActions {
   setScale: (s: Scale) => void;
-  exportFormat: ExportFormat;
   setExportFormat: (f: ExportFormat) => void;
-  jpegBg: "white" | "black";
   setJpegBg: (bg: "white" | "black") => void;
-  /** True when the result carries 16-bit samples for export. */
-  precise?: boolean;
-  /** EXIF ISO of the current source, null when absent. */
-  noiseIso: number | null;
-  noiseOn: boolean;
   setNoiseOn: (on: boolean) => void;
-  /** True when the shown result came from the noise-tolerant path. */
-  noisy?: boolean;
-  /** Declared lens softness when the PSF path was used (sums waived). */
-  psf?: number;
-  softness: number;
   setSoftness: (v: number) => void;
-  canSoftness: boolean;
-  inDims: string;
-  outDims: string;
-  canUse8: boolean;
-  /** Effective long-side cap for 8× at this sample depth (UI copy). */
-  isBurst: boolean;
-  canRun: boolean;
-  working: boolean;
-  canDownload: boolean;
-  onUpscale: () => void;
-  onCancel?: () => void;
-  onDownload: () => void;
-  onVerify?: () => void;
-  verifyText?: string | null;
-  onPickFiles: (fs: File[]) => void;
-  batchMode: boolean;
   setBatchMode: (on: boolean) => void;
-}) {
+  upscale: () => void;
+  cancel: () => void;
+  download: () => void;
+  verify?: () => void;
+  verifyText?: string | null;
+  pickFiles: (fs: File[]) => void;
+}
+
+// Two props, both cohesive: the derived dock model and the actions. The dock
+// renders processing state; it never derives support rules or dimensions.
+export function Controls({ model, actions }: { model: DockModel; actions: DockActions }) {
+  const {
+    scale, exportFormat, jpegBg, precise, noiseIso, noiseOn, noisy, psfSigma: psf,
+    softness, canSoftness, batchMode, inDims, outDims, canUse8, isBurst, canRun,
+    working, canDownload,
+  } = model;
+  const {
+    setScale, setExportFormat, setJpegBg, setNoiseOn, setSoftness, setBatchMode,
+    upscale, cancel, download, verify, verifyText, pickFiles,
+  } = actions;
   return (
     <div className="flex w-full max-w-[720px] flex-col gap-2 rounded-2xl border border-[#2a2724] bg-[#171512] px-3 py-2.5 shadow-[0_24px_64px_-24px_rgba(0,0,0,0.8)] sm:px-4">
       <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2">
@@ -186,9 +146,9 @@ export function Controls({
         <div className="mx-1 hidden h-6 w-px bg-[#2a2724] sm:block" aria-hidden="true" />
 
         <div className="flex items-center gap-1.5">
-          {onVerify && (
+          {verify && (
             <button
-              onClick={onVerify}
+              onClick={verify}
               aria-label="Verify block sums"
               title="Check every output block against its source sample: the range guarantee, measured on this result."
               className="vx-pop inline-flex min-h-[36px] items-center rounded-full border border-[#2a2724] bg-[#221f1c] px-3.5 text-[12.5px] font-medium text-[#a8a29e] hover:text-[#f5f4f0] active:scale-[0.98]"
@@ -202,9 +162,9 @@ export function Controls({
                 <span className="vx-spinner !h-3.5 !w-3.5 !border-2 !border-white/20 !border-t-white" aria-hidden="true" />
                 Processing…
               </span>
-              {onCancel && (
+              {cancel && (
                 <button
-                  onClick={onCancel}
+                  onClick={cancel}
                   aria-label="Cancel processing"
                   title="Cancel processing"
                   className="vx-pop inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#5a2b27] bg-[#2a1512] px-3.5 text-[12.5px] font-medium text-[#ff9d94] hover:bg-[#3d1e1a] active:scale-[0.98]"
@@ -215,7 +175,7 @@ export function Controls({
             </div>
           ) : (
             <button
-              onClick={onUpscale}
+              onClick={upscale}
               disabled={!canRun}
               className="vx-pop inline-flex min-h-[36px] items-center gap-2 rounded-full bg-[#f5f4f0] px-5 text-[13.5px] font-medium text-[#0e0d0c] hover:bg-white active:scale-[0.98] disabled:opacity-40"
             >
@@ -254,7 +214,7 @@ export function Controls({
                 </div>
               )}
               <button
-                onClick={onDownload}
+                onClick={download}
                 aria-label={`Download ${exportFormat.toUpperCase()}`}
                 title={`Download ${exportFormat.toUpperCase()}`}
                 className="vx-pop flex h-6 w-6 items-center justify-center rounded-full bg-[#f5f4f0] text-[12px] font-bold text-[#0e0d0c] hover:bg-white active:scale-95"
@@ -283,7 +243,7 @@ export function Controls({
               multiple
               className="sr-only"
               onChange={(e) => {
-                onPickFiles([...(e.target.files ?? [])]);
+                pickFiles([...(e.target.files ?? [])]);
                 e.target.value = "";
               }}
             />
