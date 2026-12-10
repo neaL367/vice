@@ -130,7 +130,9 @@ int vice_upscale_ranged_noisy(const uint8_t* in, int w, int h, int ch, int scale
  * exports it. Declares a Gaussian lens blur before box sampling, so it does
  * NOT honour the exact block-sum guarantee and must be labelled accordingly.
  * sigma is in LR pixels; callers must declare it (it cannot be inferred from
- * the residual). */
+ * the residual). Bounds: sigma in [0, 4] LR px and iters in [0, 256], because
+ * blur cost is linear in sigma; anything outside returns -1. The residual slot
+ * behind vice_psf_last_residual is per-thread, like vice_last_residual. */
 int vice_upscale_psf(const unsigned char* in, int w, int h, int ch, int scale,
                      unsigned char* out, double sigma, int iters, double eta2);
 double vice_psf_last_residual(void);

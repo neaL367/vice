@@ -4,6 +4,7 @@
 #include "psf.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <vector>
 
@@ -14,7 +15,27 @@
 namespace vice {
 namespace {
 
-static double g_psf_residual = -1.0;
+// Per-thread, like the main residual slot: the engine's contract is one render
+// per thread, and a plain global made concurrent PSF renders a data race.
+thread_local double g_psf_residual = -1.0;
+
+// Largest declared lens softness accepted, in LR pixels. The gate uses 0.45;
+// anything past a few pixels is not lens blur. The cap also bounds blur_hr's
+// kernel radius (ceil(3*sigma)), which is linear in memory and time: without it
+// a single call with a huge sigma allocates a multi-megabyte kernel and loops
+// for minutes — a public ABI must not let one caller wedge a worker.
+constexpr double kMaxSigmaLr = 4.0;
+// Iteration cap: the shipped mode runs 24; more passes only cost time.
+constexpr int kMaxIters = 256;
+
+// Same overflow rule as the api.cpp entries: scaled dimensions and their
+// products must fit int, because the indexing arithmetic is int.
+bool dims_fit_int(int w, int h, int scale) {
+  if (w <= 0 || h <= 0 || scale <= 0) return false;
+  if (w > INT_MAX / scale || h > INT_MAX / scale) return false;
+  const long long lw = w, lh = h, s = scale;
+  return lw * lh <= INT_MAX && lw * lh * s * s <= INT_MAX;
+}
 
 void blur_hr(const std::vector<double>& in, int w, int h, double sigma,
              std::vector<double>& out) {
@@ -60,7 +81,7 @@ double reconstruct_psf_channel(const std::vector<double>& lr, int lw, int lh, in
   for (double v : lr) { lo = std::min(lo, v); hi = std::max(hi, v); }
 
   x = (x0 && x0->size() == hr_size) ? *x0 : upsample(lr, lw, lh, s, kInitKernel);
-  RegMaps maps = regularization_maps(lr, lw, lh, s);
+  RegMaps maps = regularization_maps(lr, lw, lh, s, /*need_freq=*/false);
   UpsamplePlan bilinear = make_upsample_plan(lw, lh, s, kBpKernel);
   RegScratch scratch;
 
@@ -96,11 +117,12 @@ double reconstruct_psf_channel(const std::vector<double>& lr, int lw, int lh, in
 
 int upscale_psf(const unsigned char* in, int w, int h, int ch, int scale,
                 unsigned char* out, double sigma_lr, int iters, double eta2) {
-  if (!in || !out || w <= 0 || h <= 0 || (ch != 1 && ch != 3 && ch != 4) ||
+  if (!in || !out || !dims_fit_int(w, h, scale) || (ch != 1 && ch != 3 && ch != 4) ||
       (scale != 2 && scale != 3 && scale != 4 && scale != 8) ||
-      !std::isfinite(sigma_lr) || sigma_lr < 0.0 || iters < 0 || !std::isfinite(eta2))
+      !std::isfinite(sigma_lr) || sigma_lr < 0.0 || sigma_lr > kMaxSigmaLr || iters < 0 ||
+      iters > kMaxIters || !std::isfinite(eta2) || eta2 < 0.0)
     return -1;
-  const int ow = w * scale, oh = h * scale;
+  const int ow = w * scale;
   std::vector<double> lr(static_cast<size_t>(w) * h), x;
   double worst = 0.0;
   for (int c = 0; c < ch; c++) {

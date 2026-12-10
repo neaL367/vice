@@ -1395,6 +1395,46 @@ int main() {
     CHECK(badU16Range == 0);
   }
 
+  // PSF entry (ABI 11 extension): opt-in, waives exact sums, and must reject
+  // the same boundary cases as every other entry plus its own sigma/iter caps.
+  {
+    std::vector<unsigned char> flat(8 * 8, 77), step(8 * 8, 0);
+    for (int y = 0; y < 8; y++)
+      for (int x = 0; x < 8; x++) step[(size_t)y * 8 + x] = x < 4 ? 0 : 255;
+    std::vector<unsigned char> a(16 * 16 * 1), b(16 * 16 * 1);
+
+    // Flat input: a blur of a constant is the same constant, so the result is
+    // the constant field and the residual is zero.
+    CHECK(vice_upscale_psf(flat.data(), 8, 8, 1, 2, a.data(), 0.45, 24, 0.5) == 0);
+    double worst = 0.0;
+    for (unsigned char v : a) worst = std::max(worst, std::fabs((double)v - 77.0));
+    CHECK(worst < 1e-9);
+    CHECK(std::isfinite(vice_psf_last_residual()) && vice_psf_last_residual() >= 0.0);
+
+    // Step input: deterministic and in range (the exact sums are deliberately
+    // NOT enforced on this path).
+    CHECK(vice_upscale_psf(step.data(), 8, 8, 1, 2, a.data(), 0.45, 24, 0.5) == 0);
+    CHECK(vice_upscale_psf(step.data(), 8, 8, 1, 2, b.data(), 0.45, 24, 0.5) == 0);
+    CHECK(a == b);
+    bool inRange = true;
+    for (unsigned char v : a) inRange = inRange && v <= 255;
+    CHECK(inRange);
+
+    // Same boundary contract as the other entries, plus the PSF caps.
+    CHECK(vice_upscale_psf(nullptr, 8, 8, 1, 2, a.data(), 0.45, 24, 0.5) == -1);
+    CHECK(vice_upscale_psf(step.data(), 8, 8, 2, 2, a.data(), 0.45, 24, 0.5) == -1);
+    CHECK(vice_upscale_psf(step.data(), 8, 8, 1, 5, a.data(), 0.45, 24, 0.5) == -1);
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    CHECK(vice_upscale_psf(step.data(), 8, 8, 1, 2, a.data(), nan, 24, 0.5) == -1);
+    CHECK(vice_upscale_psf(step.data(), 8, 8, 1, 2, a.data(), -0.1, 24, 0.5) == -1);
+    CHECK(vice_upscale_psf(step.data(), 8, 8, 1, 2, a.data(), 4.5, 24, 0.5) == -1);
+    CHECK(vice_upscale_psf(step.data(), 8, 8, 1, 2, a.data(), 0.45, -1, 0.5) == -1);
+    CHECK(vice_upscale_psf(step.data(), 8, 8, 1, 2, a.data(), 0.45, 257, 0.5) == -1);
+    CHECK(vice_upscale_psf(step.data(), 8, 8, 1, 2, a.data(), 0.45, 24, nan) == -1);
+    // Overflow guard mirrors the api.cpp entries.
+    CHECK(vice_upscale_psf(step.data(), INT_MAX / 2 + 1, 8, 1, 2, a.data(), 0.0, 1, 0.5) == -1);
+  }
+
   // ABI anchor: asserted once, in one place. It used to live inside the dither
   // gate, which no longer exists.
   CHECK(vice_abi_version() == VICE_ABI_VERSION);

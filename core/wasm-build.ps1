@@ -8,14 +8,14 @@ if (-not (Test-Path $OUT)) {
 }
 
 if (-not (Get-Command em++ -ErrorAction SilentlyContinue)) {
-    if (Test-Path "D:\emsdk\emsdk_env.ps1") {
-        . "D:\emsdk\emsdk_env.ps1"
-    } elseif (Test-Path "D:\emsdk") {
-        $env:PATH = "D:\emsdk;D:\emsdk\upstream\emscripten;D:\emsdk\node\24.19.0_64bit;D:\emsdk\python\3.13.3_64bit;" + $env:PATH
-        $env:EMSDK = "D:/emsdk"
-        $env:EMSDK_NODE = "D:\emsdk\node\24.19.0_64bit\node.exe"
-        $env:EMSDK_PYTHON = "D:\emsdk\python\3.13.3_64bit\python.exe"
-    }
+    # Set the Windows paths explicitly instead of dot-sourcing emsdk_env.ps1:
+    # under a Git-Bash-influenced session that script writes POSIX-style PATH
+    # entries ("/d/emsdk:..."), which PowerShell cannot resolve. These paths are
+    # the pinned emsdk layout and deterministic on purpose.
+    $env:PATH = "D:\emsdk;D:\emsdk\upstream\emscripten;D:\emsdk\node\24.19.0_64bit;D:\emsdk\python\3.13.3_64bit;" + $env:PATH
+    $env:EMSDK = "D:/emsdk"
+    $env:EMSDK_NODE = "D:\emsdk\node\24.19.0_64bit\node.exe"
+    $env:EMSDK_PYTHON = "D:\emsdk\python\3.13.3_64bit\python.exe"
 }
 
 # The WASM binary is committed, so rebuilds must be reproducible: pin emsdk.

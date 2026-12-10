@@ -196,6 +196,14 @@ if (!cachePattern.test(sw)) throw new Error("CACHE line not found in sw.js");
 // the wasm at its stable URL is rebuilt (same filename, new bytes), and a
 // cache-first SW would then serve the old engine forever. Hash the bytes of
 // every entry that resolves to a file, plus the URLs themselves.
+//
+// The served HTML is the exception: it embeds Turbopack module/runtime IDs that
+// change on every build even when nothing meaningful did (measured: identical
+// size, different bytes across consecutive `next build`s). Hashing those bytes
+// rotated the cache name on every build, dirtying sw.js and forcing clients to
+// re-download the whole precache after every deploy. For "/" we hash the asset
+// URLs the HTML references instead: they are content-addressed, so any real
+// asset change moves them, and volatile runtime IDs are left out.
 function generation() {
   // Route URLs whose body Next renders into server output rather than a file
   // under public/. Hashing only the URL left a manifest-only change invisible.
@@ -212,12 +220,23 @@ function generation() {
     if (clean.startsWith("/_next/")) file = path.join(nextDir, clean.slice("/_next/".length));
     else if (routeBodies[clean]) file = routeBodies[clean];
     else if (clean !== "/" && clean.startsWith("/")) file = path.join(webDir, "public", clean);
-    if (file) {
-      try {
+    if (!file) continue;
+    try {
+      if (clean === "/") {
+        const refs = [
+          ...new Set(
+            [...fs.readFileSync(file, "utf8").matchAll(/\/_next\/static\/[^"'\\\s<>,]+/g)].map(
+              (m) => m[0],
+            ),
+          ),
+        ].sort();
+        // Fall back to the bytes if a layout ever stops emitting refs.
+        hash.update(refs.length ? refs.join("\n") : fs.readFileSync(file));
+      } else {
         hash.update(fs.readFileSync(file));
-      } catch {
-        /* not on disk: the URL is still part of the hash */
       }
+    } catch {
+      /* not on disk: the URL is still part of the hash */
     }
   }
   return "vice-" + hash.digest("hex").slice(0, 12);

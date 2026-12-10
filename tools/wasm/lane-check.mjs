@@ -13,13 +13,18 @@
 //
 // Run: node tools/wasm/lane-check.mjs
 import {
+  HALO,
   PADDED_TILE,
   PEAK_CAP_BYTES,
+  TILE,
+  TILE_8,
   estimatePeakBytes,
   fitsEightX,
   maxTilingLanes,
   needsTiling,
+  supportsEightX,
   tileCount,
+  tileSize,
   tiledPeakBytes,
 } from "../../web/lib/engine.ts";
 
@@ -54,11 +59,12 @@ for (const [w, h] of [[2048, 2048], [3000, 2000], [800, 5000]]) {
 }
 
 // --- 3. Concurrency bound holds at every scale -----------------------------
-for (const s of [2, 3, 4]) {
+for (const s of [2, 3, 4, 8]) {
   const lanes = maxTilingLanes(s);
+  const padded = tileSize(s) + 2 * HALO;
   check(lanes >= 1 && lanes <= 8, `${s}x: lane count ${lanes} within 1..8`);
   check(
-    lanes * estimatePeakBytes(PADDED_TILE, PADDED_TILE, s) <= PEAK_CAP_BYTES,
+    lanes * estimatePeakBytes(padded, padded, s) <= PEAK_CAP_BYTES,
     `${s}x: ${lanes} lanes stay under the ${PEAK_CAP_BYTES / 1048576}MB ceiling`,
   );
 }
@@ -71,9 +77,24 @@ check(
   "a 4-tile image is not charged for more lanes than it has tiles",
 );
 
-// --- 5. 8x is capped by input size, never tiled ----------------------------
-check(!needsTiling(400, 400, 8), "8x is never tiled");
-check(fitsEightX(384, 384) && !fitsEightX(385, 384), "8x cap boundary is exact");
+// --- 5. 8x follows the byte model: whole when it fits, tiled when needed ---
+// The old policy capped 8x at a fixed 384px side and never tiled it. 8x now
+// stages 2->4->8 through the ranged progressive entry with a smaller cell, so
+// the measured byte model decides. These pin each consequence of that policy.
+check(fitsEightX(384, 384), "384x384 @8x whole-image fits the ceiling");
+check(fitsEightX(385, 24), "8x cap is the byte model, not a side (narrow 385x24 fits)");
+check(!fitsEightX(400, 400), "400x400 @8x whole-image exceeds the ceiling");
+check(needsTiling(400, 400, 8), "400x400 @8x must tile rather than refuse");
+check(supportsEightX(400, 400), "8x stays available at a size that only fits tiled");
+check(!needsTiling(385, 24, 8), "a narrow 8x image runs whole-image (tiling would cost more)");
+check(tileSize(8) === TILE_8 && TILE_8 < TILE, "8x uses the smaller tile cell");
+check(
+  maxTilingLanes(8) * estimatePeakBytes(TILE_8 + 2 * HALO, TILE_8 + 2 * HALO, 8) <= PEAK_CAP_BYTES,
+  "one 8x lane fits the ceiling",
+);
+check(tiledPeakBytes(600, 600, 8) <= PEAK_CAP_BYTES, "tiled 8x stays under the ceiling");
+check(tileCount(600, 600, 8) === 9, "600x600 @8x needs 9 cells (256px)");
+check(!needsTiling(600, 600, 2), "600x600 @2x runs whole-image (cheaper than tiling)");
 
 if (failed > 0) {
   console.error(`LANE FAIL: ${failed} case(s) — the lane choice no longer follows the memory model.`);
