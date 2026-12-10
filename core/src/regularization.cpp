@@ -46,6 +46,26 @@ RegMaps regularization_maps(const std::vector<double>& lr, int lw, int lh, int s
   m.loHR.resize(total_px);
   m.hiHR.resize(total_px);
 
+  // Horizontal geometry is row-invariant: the source columns and the two
+  // horizontal weights are the same on every output row. The original loop
+  // recomputed a division, a floor and two clamps per output pixel per row.
+  // Hoisting them changes no arithmetic — each stored value is the same
+  // expression with the same inputs, and the row weight still multiplies it
+  // exactly as before — so the maps stay bit-identical.
+  struct XTap {
+    int i0;
+    int i1;
+    double w0;
+    double w1;
+  };
+  std::vector<XTap> xt(static_cast<size_t>(m.hw));
+  for (int x = 0; x < m.hw; x++) {
+    const double cx = (x + 0.5) / s - 0.5;
+    const int x0 = (int)std::floor(cx);
+    const double fx = cx - x0;
+    xt[x] = {clamp_coord(x0, lw), clamp_coord(x0 + 1, lw), 1.0 - fx, fx};
+  }
+
   for (int y = 0; y < m.hh; y++) {
     const double cy = (y + 0.5) / s - 0.5;
     const int y0 = (int)std::floor(cy);
@@ -59,21 +79,16 @@ RegMaps regularization_maps(const std::vector<double>& lr, int lw, int lh, int s
     const size_t out_row = (size_t)y * m.hw;
 
     for (int x = 0; x < m.hw; x++) {
-      const double cx = (x + 0.5) / s - 0.5;
-      const int x0 = (int)std::floor(cx);
-      const double fx = cx - x0;
-      const int cx0 = clamp_coord(x0, lw);
-      const int cx1 = clamp_coord(x0 + 1, lw);
+      const XTap& t = xt[x];
+      const double w00 = t.w0 * w_y0;
+      const double w10 = t.w1 * w_y0;
+      const double w01 = t.w0 * w_y1;
+      const double w11 = t.w1 * w_y1;
 
-      const double w00 = (1.0 - fx) * w_y0;
-      const double w10 = fx * w_y0;
-      const double w01 = (1.0 - fx) * w_y1;
-      const double w11 = fx * w_y1;
-
-      const size_t i00 = row0 + cx0;
-      const size_t i10 = row0 + cx1;
-      const size_t i01 = row1 + cx0;
-      const size_t i11 = row1 + cx1;
+      const size_t i00 = row0 + t.i0;
+      const size_t i10 = row0 + t.i1;
+      const size_t i01 = row1 + t.i0;
+      const size_t i11 = row1 + t.i1;
 
       const size_t out_i = out_row + x;
       if (need_freq)
