@@ -12,14 +12,9 @@ import {
   type PngChannels,
 } from "./png";
 import { parseExifOrientation } from "./exif";
+import type { PreciseSource } from "../domain/model";
 
-export interface PreciseSource {
-  w: number;
-  h: number;
-  ch: PngChannels;
-  /** Full-range 0..65535, interleaved. */
-  samples: Uint16Array;
-}
+
 
 /** Returns null when the file is not a 16-bit PNG or uses a shape the precise
  *  path does not carry (gray+alpha, interlaced); the caller falls back to
@@ -119,20 +114,8 @@ export async function encodePrecisePng(
 }
 
 // --- precise-source registry ------------------------------------------------
-// The studio carries a 16-bit source alongside its 8-bit preview. The preview is
-// what flows through the existing job state machine, so the source is keyed by
-// the preview's sample buffer: no extra field threaded through the UI, and the
-// entry disappears with the image.
-
-const preciseByPreview = new WeakMap<Uint8ClampedArray, PreciseSource>();
-
-export function registerPreciseSource(preview: Uint8ClampedArray, source: PreciseSource): void {
-  preciseByPreview.set(preview, source);
-}
-
-export function lookupPreciseSource(preview: Uint8ClampedArray): PreciseSource | undefined {
-  return preciseByPreview.get(preview);
-}
+// Removed: the 16-bit samples now travel in StudioImage.metadata.precise, so
+// the application no longer keys them by the preview's buffer identity.
 
 export function preciseExportName(name: string, scale: number): string {
   const stem = name.replace(/\.[^.]+$/, "") || "image";

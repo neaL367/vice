@@ -5,14 +5,14 @@
 //     split into overlapping tiles and scheduled across the pool
 //   - runSingle: bursts, 8x, 16-bit sources, small inputs, noisy runs
 //
-// They live outside the hook because they are plain async functions over a
-// worker pool and a progress callback — nothing in them is React. Keeping them
-// here leaves use-studio-job.ts to own job state and the worker lifecycle.
+// Run one planned upscale. The application session owns job state and the
+// worker lifecycle; nothing in them is React. Keeping the lanes here leaves
+// application/session.ts to own state and the worker lifecycle.
 
 import type { Scale, StudioImage } from "../domain/model";
 import { maxTilingLanes, PEAK_CAP_BYTES, type IoShape } from "./memory";
 import { HALO, TILE, tileSize, channelRanges8, channelRanges16 } from "./tiling";
-import type { PreciseSource } from "../lib/precise";
+import type { PreciseSource } from "../domain/model";
 import {
   TileRun,
 } from "./tile-runner";

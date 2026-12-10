@@ -171,7 +171,7 @@ export async function upscaleImage(
     throw new Error(
       `8× needs an input ≤${EIGHT_X_MAX_SIDE}px on the long side (this one is ${Math.max(w, h)}px). Use a smaller image or 4×.`,
     );
-  // Tiling is owned by the main thread's worker pool (see use-studio-job);
+  // Tiling is owned by the main thread's worker pool (see application/session);
   // a run message big enough to tile must never reach the worker.
   if (scale !== 8 && needsTiling(w, h, scale))
     throw new Error(

@@ -14,6 +14,10 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Emscripten-generated glue (committed build output, never hand-edited).
     "public/wasm/**",
+    // Playwright/e2e output: generated traces are not project source.
+    "test-results/**",
+    "playwright-report/**",
+    "coverage/**",
   ]),
 ]);
 

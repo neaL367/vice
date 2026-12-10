@@ -1,7 +1,7 @@
 "use client";
 
 import type { ExportFormat, Scale } from "../../domain/model";
-import { epsFromIso } from "../../lib/exif";
+import { epsFromIso } from "../../domain/policy";
 
 // One bottom dock: scale · dims · upscale · download · new image.
 // Dark card, hairline border, single primary action.

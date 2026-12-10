@@ -1,49 +1,13 @@
-// EXIF ISO reader and the ISO -> noise-level mapping for the opt-in noise mode.
+// EXIF ISO reader.
 //
 // Why EXIF: noise tolerance needs the actual noise level, and pixels cannot
 // supply it (a clean texture reads as noisy as a real ISO 3200 frame — measured:
 // median 5.5 on clean LR vs 11.5 at true sigma 8). Camera ISO is the one honest
-// source, so it is the only signal this module trusts.
-//
-// The mapping is a heuristic, deliberately conservative, and easy to replace:
-// sensor noise grows roughly with sqrt(ISO), and the engine wants eps around
-// half sigma (measured best at sigma 8 -> eps 4).
-
-const isoByImage = new WeakMap<Uint8ClampedArray, ExifIso>();
-
-/** Attach the source's EXIF ISO to its decoded preview buffer. */
-export function registerIso(preview: Uint8ClampedArray, info: ExifIso | null): void {
-  // ISO 0 / negative is not a usable noise declaration; exposing it would show
-  // a toggle whose eps is always 0.
-  if (info && Number.isFinite(info.iso) && info.iso > 0) isoByImage.set(preview, info);
-}
-
-/** Look up the EXIF ISO attached to a decoded image, if any. */
-export function lookupIso(preview: Uint8ClampedArray): ExifIso | null {
-  return isoByImage.get(preview) ?? null;
-}
+// source, so it is the only signal this module trusts. The ISO -> eps policy
+// lives in domain/policy.ts; this module only parses the file.
 
 export interface ExifIso {
   iso: number;
-  /** Declared noise level in 8-bit sample units, ready for vice_upscale_noisy. */
-  eps: number;
-}
-
-/**
- * sigma ≈ 0.9 * sqrt(ISO/100) levels; eps is the half-sigma the engine wants.
- *
- * The 0.9 is NOT calibrated against real camera files — it is a plausibility
- * argument. tools/eval/calibrate-iso.mjs measures the real relationship from a
- * folder of ISO-tagged photos and prints the constant to use; its --selftest
- * first quantifies the estimator's own bias (JPEG blocking reads +23% high).
- * Treat over-declaration as the risk to avoid: it costs ~0.19 dB on a clean
- * image, so the UI never auto-arms the mode and always shows the eps it would
- * apply next to the toggle.
- */
-export function epsFromIso(iso: number): number {
-  if (!Number.isFinite(iso) || iso <= 0) return 0;
-  const sigma = 0.9 * Math.sqrt(iso / 100);
-  return Math.min(24, Math.max(0, 0.5 * sigma));
 }
 
 function readU16(b: Uint8Array, o: number, le: boolean): number {
@@ -137,7 +101,7 @@ export async function readIsoFromFile(file: File): Promise<ExifIso | null> {
         const id = head.subarray(i + 4, i + 10);
         if (id[0] === 0x45 && id[1] === 0x78 && id[2] === 0x69 && id[3] === 0x66) {
           const iso = parseExifIso(head.subarray(i + 10, i + 2 + len));
-          if (iso !== null && iso > 0) return { iso, eps: epsFromIso(iso) };
+          if (iso !== null && iso > 0) return { iso };
         }
       }
       i += 2 + len;
@@ -156,7 +120,7 @@ export async function readIsoFromFile(file: File): Promise<ExifIso | null> {
       const type = String.fromCharCode(head[off + 4], head[off + 5], head[off + 6], head[off + 7]);
       if (type === "eXIf") {
         const iso = parseExifIso(head.subarray(off + 8, off + 8 + len));
-        if (iso !== null && iso > 0) return { iso, eps: epsFromIso(iso) };
+        if (iso !== null && iso > 0) return { iso };
       }
       if (type === "IEND") break;
       off += 12 + len;

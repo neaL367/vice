@@ -1,26 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { StudioImage } from "../../domain/model";
-import { decodeFile } from "./use-studio-job";
 
-// Empty state: one surface for drop, browse, keyboard. Page-wide paste is
-// owned by Workspace (exactly one listener) so a paste never decodes twice
-// here; browse/drop stay local. Drag depth is tracked with a counter
-// (dragleave fires on child entry — a boolean flickers). Images over 2048px
-// are fitted down before processing; stated, not hidden.
-//
-// React notes: parent callbacks arrive via refs so `take` stays stable.
-// The React Compiler memoizes the rest; no manual useMemo here by design.
+// Empty state: one surface for drop, browse, keyboard. Every entry point hands
+// RAW files to the session, which owns filtering, decoding and the burst/batch
+// policy. The dropzone only tracks presentation state (drag depth, reading).
+// Page-wide paste is owned by Workspace (exactly one listener).
 export function Dropzone({
-  onImage,
-  onBurst,
+  onFiles,
   pickError,
   batchMode,
   setBatchMode,
 }: {
-  onImage: (img: StudioImage, name: string) => void;
-  onBurst: (fs: File[]) => void;
+  onFiles: (files: File[]) => void | Promise<void>;
   pickError: string | null;
   batchMode: boolean;
   setBatchMode: (on: boolean) => void;
@@ -29,39 +21,23 @@ export function Dropzone({
   const depth = useRef(0);
   const [over, setOver] = useState(false);
   const [reading, setReading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const onImageRef = useRef(onImage);
-  const onBurstRef = useRef(onBurst);
+  const onFilesRef = useRef(onFiles);
   const readingRef = useRef(reading);
   useEffect(() => {
-    onImageRef.current = onImage;
-    onBurstRef.current = onBurst;
+    onFilesRef.current = onFiles;
     readingRef.current = reading;
-  }, [onImage, onBurst, reading]);
+  }, [onFiles, reading]);
 
-  const take = useCallback(async (f: File | undefined | null) => {
-    if (!f || readingRef.current) return;
-    if (!f.type.startsWith("image/")) {
-      setError("That file isn't an image. Try another image.");
-      return;
-    }
-    setError(null);
+  const handle = useCallback(async (files: File[]) => {
+    if (readingRef.current) return;
     setReading(true);
     try {
-      const { image, name } = await decodeFile(f);
-      onImageRef.current(image, name);
-    } catch {
-      setError("We couldn't read this image. Try another image.");
+      await onFilesRef.current(files);
     } finally {
       setReading(false);
     }
   }, []);
-
-  function burstOrSingle(fs: File[]) {
-    if (fs.length > 1) onBurstRef.current(fs);
-    else void take(fs[0]);
-  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -98,10 +74,7 @@ export function Dropzone({
           e.preventDefault();
           depth.current = 0;
           setOver(false);
-          const fs = [...(e.dataTransfer.files ?? [])].filter((f) =>
-            f.type.startsWith("image/"),
-          );
-          burstOrSingle(fs);
+          void handle([...(e.dataTransfer.files ?? [])]);
         }}
         tabIndex={0}
         role="button"
@@ -161,21 +134,6 @@ export function Dropzone({
             <span className="text-[13px] text-[#6f6c66]">
               or drag & drop · Ctrl+V to paste
             </span>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setBatchMode(!batchMode);
-              }}
-              aria-pressed={batchMode}
-              title="Batch: upscale multiple files one at a time instead of fusing them"
-              className={`vx-pop rounded-full border px-2.5 py-1 text-[11px] font-medium ${
-                batchMode
-                  ? "border-[#f5f4f0] bg-[#f5f4f0] text-[#0e0d0c]"
-                  : "border-[#2a2724] text-[#a8a29e]"
-              }`}
-            >
-              Batch {batchMode ? "on" : "off"}
-            </button>
           </div>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-1.5">
@@ -189,9 +147,25 @@ export function Dropzone({
             ))}
           </div>
 
-          {(error || pickError) && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setBatchMode(!batchMode);
+            }}
+            aria-pressed={batchMode}
+            aria-label={batchMode ? "Batch on" : "Batch off"}
+            title="Batch: upscale each dropped file separately instead of fusing them as a burst"
+            className={`mt-5 inline-flex min-h-[30px] items-center gap-2 rounded-full px-3 text-[12.5px] font-medium ${
+              batchMode ? "bg-[#f5f4f0] text-[#0e0d0c]" : "text-[#a8a29e] hover:bg-white/[0.06]"
+            }`}
+          >
+            Batch
+          </button>
+
+          {pickError && (
             <p role="alert" className="mt-4 text-[13px] font-medium text-[#ff9d94]">
-              {error ?? pickError}
+              {pickError}
             </p>
           )}
         </div>
@@ -239,7 +213,7 @@ export function Dropzone({
           onChange={(e) => {
             const fs = [...(e.target.files ?? [])];
             e.target.value = "";
-            burstOrSingle(fs);
+            void handle(fs);
           }}
         />
       </div>

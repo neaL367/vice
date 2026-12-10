@@ -5,12 +5,12 @@ import { Controls } from "./controls";
 import { Dropzone } from "./dropzone";
 import { ImageStage } from "./image-stage";
 import { hasAlpha, type ExportFormat, type PreciseResult, type Scale, type StudioImage } from "../../domain/model";
-import { encodePrecisePng, lookupPreciseSource, preciseExportName } from "../../lib/precise";
+import { encodePrecisePng, preciseExportName } from "../../lib/precise";
 import { verifyBlockSums, verifyBlockSums16 } from "../../lib/verify";
-import { epsFromIso, lookupIso } from "../../lib/exif";
-import { decodeFile, useStudioJob } from "./use-studio-job";
 import { useView } from "./use-view";
-import { supportsEightX, ioForChannels, BURST_MAX_FRAMES } from "../../engine/memory";
+import { supportsEightX, ioForChannels } from "../../engine/memory";
+import { useWorkspaceSession } from "../../application/use-workspace-session";
+import type { BatchItem, SessionOptions } from "../../application/session";
 
 // Workspace owns job + view state. Layout pinning:
 // - the measured box fills the area; canvas never positions chrome;
@@ -21,112 +21,16 @@ import { supportsEightX, ioForChannels, BURST_MAX_FRAMES } from "../../engine/me
 // React notes: plain components by design — the React Compiler (enabled in
 // next.config.ts) owns memoization. No manual useMemo/useCallback here.
 export function Workspace() {
-  const { job, batch, openImage, openBurst, reset, upscale, upscaleBatch, cancel } = useStudioJob();
-  const [batchMode, setBatchMode] = useState(false);
-  const [batchResults, setBatchResults] = useState<
-    { name: string; output: StudioImage; precise?: PreciseResult; scale: Scale }[]
-  >([]);
-  const [scale, setScale] = useState<Scale>(2);
-  const [exportFormat, setExportFormat] = useState<ExportFormat>("png");
-  // JPEG has no alpha; choose the flattening background instead of forcing white.
-  const [jpegBg, setJpegBg] = useState<"white" | "black">("white");
-  // Replace-path failures (dock picker, header picker, drop, paste) must
-  // never fail silent — a dead "nothing happens" is worse than an error.
-  const [pickError, setPickError] = useState<string | null>(null);
+  const { state, session } = useWorkspaceSession();
+  const { job, options, notice, batch, batchResults, sourceId } = state;
+  const pickError = notice?.message ?? null;
 
-  // Counter bumped on every successful open guarantees ActiveWorkspace
-  // remounts (fresh zoom/pan/split/hint) even for same-name same-dims files.
-  const [instance, setInstance] = useState(0);
-
-  async function take(f: File | undefined) {
-    if (!f) return;
-    if (!f.type.startsWith("image/")) {
-      setPickError("That file isn't an image. Try another image.");
-      return;
-    }
-    try {
-      const { image, name } = await decodeFile(f);
-      accept(image, name);
-    } catch (e) {
-      // Concrete refusals (e.g. non-sRGB 16-bit PNG) need to reach the user;
-      // a generic message would hide the actionable fix.
-      setPickError(
-        e instanceof Error && e.message.startsWith("16-bit")
-          ? e.message
-          : "We couldn't read this image. Try another image.",
-      );
-    }
-  }
-
-  /** Shared acceptance for every decode entry point (drop, picker, paste). */
-  function accept(image: StudioImage, name: string) {
-    // A scale chosen for the previous image may be illegal here (8× has a
-    // depth-aware input cap); the dock disables the button but the active state
-    // would otherwise survive and be used by the next Upscale.
-    const precise = lookupPreciseSource(image.data);
-    if (scale === 8 && !supportsEightX(image.w, image.h, precise ? ioForChannels(precise.ch) : undefined))
-      setScale(2);
-    setPickError(null);
-    setBatchResults([]);
-    setInstance((n) => n + 1);
-    openImage(image, name);
-  }
-
-  // Multi-file drop/pick opens a burst (frame 0 = reference). Burst fusion
-  // runs 2× or 4× only, so an armed 8× or 3× falls back to 2× on entry.
-  async function takeBurst(fs: File[]) {
-    const imgs = fs.filter((f) => f.type.startsWith("image/")).slice(0, BURST_MAX_FRAMES);
-    if (imgs.length === 0) {
-      setPickError("That file isn't an image. Try another image.");
-      return;
-    }
-    if (imgs.length < 2) {
-      await take(imgs[0]);
-      return;
-    }
-    try {
-      const decoded = await Promise.all(imgs.map((f) => decodeFile(f)));
-      if (batchMode) {
-        const results = await upscaleBatch(
-          decoded.map(({ image, name }) => ({ image, name })),
-          scale,
-        );
-        setBatchResults(
-          results.map(({ name, result }) => ({
-            name,
-            output: result.output,
-            precise: result.precise,
-            scale,
-          })),
-        );
-        setPickError(null);
-        return;
-      }
-      try {
-        openBurst(decoded);
-      } catch (e) {
-        // Burst-specific refusals (size mismatch, 16-bit frame) are actionable;
-        // the generic decode message would hide them.
-        setPickError(e instanceof Error ? e.message : "We couldn't use these images.");
-        return;
-      }
-      // Only mutate the scale AFTER the burst was accepted: a refused burst
-      // must not silently change the user's selection.
-      if (scale === 8 || scale === 3) setScale(2);
-      setPickError(null);
-      setInstance((n) => n + 1);
-    } catch {
-      setPickError("We couldn't read these images. Try other images.");
-    }
-  }
-
-  const takeRef = useRef(take);
-  const takeBurstRef = useRef(takeBurst);
+  // Paste is owned here, exactly one listener; every entry point funnels
+  // raw files into the session, which owns decode + burst/batch policy.
+  const sessionRef = useRef(session);
   useEffect(() => {
-    takeRef.current = take;
-    takeBurstRef.current = takeBurst;
-  });
-
+    sessionRef.current = session;
+  }, [session]);
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
@@ -139,17 +43,14 @@ export function Workspace() {
           if (f) files.push(f);
         }
       }
-      if (files.length > 1) {
-        void takeBurstRef.current(files);
-      } else if (files.length === 1) {
-        void takeRef.current(files[0]);
-      }
+      if (files.length > 0) void sessionRef.current.openFiles(files);
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
   }, []);
 
   async function download(out: StudioImage, name: string, s: number, precise?: PreciseResult) {
+    const exportFormat = options.exportFormat;
     const mime =
       exportFormat === "webp"
         ? "image/webp"
@@ -184,8 +85,8 @@ export function Workspace() {
         const ctx = stage.getContext("2d")!;
         if (needBg) {
           // putImageData writes alpha verbatim (no composite), so alpha is
-          // composited over white via the source-over draw below.
-          ctx.fillStyle = jpegBg === "black" ? "#000000" : "#ffffff";
+          // composited over the chosen background via the source-over draw.
+          ctx.fillStyle = options.jpegBg === "black" ? "#000000" : "#ffffff";
           ctx.fillRect(0, 0, out.w, out.h);
           const tmp = new OffscreenCanvas(out.w, out.h);
           tmp.getContext("2d")!.putImageData(new ImageData(out.data, out.w, out.h), 0, 0);
@@ -200,7 +101,7 @@ export function Workspace() {
         c.height = out.h;
         const ctx = c.getContext("2d")!;
         if (needBg) {
-          ctx.fillStyle = jpegBg === "black" ? "#000000" : "#ffffff";
+          ctx.fillStyle = options.jpegBg === "black" ? "#000000" : "#ffffff";
           ctx.fillRect(0, 0, out.w, out.h);
           const tmp = document.createElement("canvas");
           tmp.width = out.w;
@@ -213,7 +114,8 @@ export function Workspace() {
         blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, mime, quality));
       }
       if (!blob) {
-        setPickError(
+        session.reportFailure(
+          "export",
           "Export failed — the result likely exceeds this device's canvas limits. Try a smaller scale.",
         );
         return;
@@ -233,7 +135,7 @@ export function Workspace() {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     } catch {
-      setPickError("Export failed — try a smaller scale or the PNG format.");
+      session.reportFailure("export", "Export failed — try a smaller scale or the PNG format.");
     }
   }
 
@@ -241,11 +143,10 @@ export function Workspace() {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <Dropzone
-          onImage={accept}
-          onBurst={takeBurst}
+          onFiles={(fs) => void session.openFiles(fs)}
           pickError={pickError}
-          batchMode={batchMode}
-          setBatchMode={setBatchMode}
+          batchMode={options.batchMode}
+          setBatchMode={session.setBatchMode}
         />
         {batch && (
           <p role="status" className="text-center text-[12.5px] text-[#a8a29e]">
@@ -276,29 +177,26 @@ export function Workspace() {
   const frameCount = job.frames?.length ?? 1;
   return (
     <ActiveWorkspace
-      key={`${instance}-${job.name}-${input.w}x${input.h}-${frameCount}`}
+      key={`${sourceId}-${job.name}-${input.w}x${input.h}-${frameCount}`}
       input={input}
       job={job}
-      scale={scale}
-      setScale={setScale}
-      exportFormat={exportFormat}
-      setExportFormat={setExportFormat}
-      jpegBg={jpegBg}
-      setJpegBg={setJpegBg}
+      options={options}
+      setScale={session.setScale}
+      setExportFormat={session.setExportFormat}
+      setJpegBg={session.setJpegBg}
+      setNoiseOn={session.setNoiseOn}
+      setSoftness={session.setSoftness}
+      setBatchMode={session.setBatchMode}
       pickError={pickError}
       onPickFiles={(fs) => {
-        if (fs.length > 1) void takeBurst(fs);
-        else void take(fs[0]);
+        void session.openFiles(fs);
       }}
       onReset={() => {
-        setBatchResults([]);
-        reset();
+        session.reset();
       }}
       download={download}
-      upscale={upscale}
-      onCancel={cancel}
-      batchMode={batchMode}
-      setBatchMode={setBatchMode}
+      upscale={() => session.upscale()}
+      onCancel={() => session.cancel()}
       batch={batch}
       batchResults={batchResults}
       onDownloadOne={(r) => download(r.output, r.name, r.scale, r.precise)}
@@ -309,45 +207,43 @@ export function Workspace() {
 function ActiveWorkspace({
   input,
   job,
-  scale,
+  options,
   setScale,
-  exportFormat,
   setExportFormat,
-  jpegBg,
   setJpegBg,
+  setNoiseOn,
+  setSoftness,
+  setBatchMode,
   pickError,
   onPickFiles,
   onReset,
   download,
   upscale,
   onCancel,
-  batchMode,
-  setBatchMode,
   batch,
   batchResults,
   onDownloadOne,
 }: {
-  // verification runs on this workspace's own result, so it resets with the key
   input: StudioImage;
-  job: Exclude<ReturnType<typeof useStudioJob>["job"], { kind: "idle" }>;
-  scale: Scale;
+  job: Exclude<ReturnType<typeof useWorkspaceSession>["state"]["job"], { kind: "idle" }>;
+  options: SessionOptions;
   setScale: (s: Scale) => void;
-  exportFormat: ExportFormat;
   setExportFormat: (f: ExportFormat) => void;
-  jpegBg: "white" | "black";
   setJpegBg: (bg: "white" | "black") => void;
+  setNoiseOn: (on: boolean) => void;
+  setSoftness: (v: number) => void;
+  setBatchMode: (on: boolean) => void;
   pickError: string | null;
   onPickFiles: (fs: File[]) => void;
   onReset: () => void;
   download: (out: StudioImage, name: string, s: number, precise?: PreciseResult) => void;
-  upscale: (s: Scale, opts?: { eps?: number; softness?: number }) => Promise<void>;
+  upscale: () => Promise<void>;
   onCancel: () => void;
-  batchMode: boolean;
-  setBatchMode: (on: boolean) => void;
   batch: { done: number; total: number; name: string } | null;
-  batchResults: { name: string; output: StudioImage; precise?: PreciseResult; scale: Scale }[];
-  onDownloadOne: (r: { name: string; output: StudioImage; precise?: PreciseResult; scale: Scale }) => void;
+  batchResults: BatchItem[];
+  onDownloadOne: (r: BatchItem) => void;
 }) {
+  const scale = options.scale;
   const result = job.kind === "done" ? job.output : null;
   const working = job.kind === "working";
   const framesN = job.frames?.length ?? 1;
@@ -369,13 +265,9 @@ function ActiveWorkspace({
   // (see the key on <ActiveWorkspace>), so a new upload remounts it and the
   // "off by default" invariant needs no effect to enforce. Deriving the ISO per
   // render is a WeakMap lookup.
-  const noiseIso = lookupIso(input.data)?.iso ?? null;
-  const [noiseOn, setNoiseOn] = useState(false);
-  // Opt-in PSF softness: never auto-armed, mutually exclusive with noise.
-  const [softness, setSoftness] = useState(0);
-  const preciseSrc = lookupPreciseSource(input.data);
-  // The 8× cap is depth-aware: 16-bit RGB/RGBA moves more bytes than RGBA8, so
-  // the advertised 384px side can still exceed the byte ceiling.
+  // Source facts travel on the image itself (no buffer-identity registries).
+  const noiseIso = input.metadata?.iso ?? null;
+  const preciseSrc = input.metadata?.precise;
   const preciseIo = preciseSrc ? ioForChannels(preciseSrc.ch) : undefined;
 
   // The guarantee, measured on the result the user is looking at. Noise-mode
@@ -668,20 +560,20 @@ function ActiveWorkspace({
         <Controls
           scale={scale}
           setScale={setScale}
-          exportFormat={exportFormat}
+          exportFormat={options.exportFormat}
           setExportFormat={setExportFormat}
-          jpegBg={jpegBg}
+          jpegBg={options.jpegBg}
           setJpegBg={setJpegBg}
           precise={job.kind === "done" && Boolean(job.precise)}
           noiseIso={framesN > 1 || preciseSrc ? null : noiseIso}
-          noiseOn={noiseOn}
+          noiseOn={options.noiseOn}
           setNoiseOn={setNoiseOn}
           noisy={job.kind === "done" && Boolean(job.noisyEps)}
           psf={job.kind === "done" ? job.psfSigma : undefined}
-          softness={softness}
+          softness={options.softness}
           setSoftness={setSoftness}
           canSoftness={framesN === 1 && !preciseSrc && scale !== 8}
-          batchMode={batchMode}
+          batchMode={options.batchMode}
           setBatchMode={setBatchMode}
           inDims={`${input.w}×${input.h}`}
           outDims={
@@ -694,12 +586,7 @@ function ActiveWorkspace({
           canRun={job.kind === "ready" || job.kind === "done" || job.kind === "error"}
           working={working}
           canDownload={job.kind === "done"}
-          onUpscale={() =>
-            void upscale(scale, {
-              eps: noiseOn && noiseIso ? epsFromIso(noiseIso) : 0,
-              softness,
-            })
-          }
+          onUpscale={() => void upscale()}
           onCancel={onCancel}
           onDownload={() => {
             if (job.kind === "done") download(job.output, job.name, job.scale, job.precise);

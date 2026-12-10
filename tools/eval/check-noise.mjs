@@ -15,7 +15,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { epsFromIso, parseExifIso } from "../../web/lib/exif.ts";
+import { parseExifIso } from "../../web/lib/exif.ts";
+import { epsFromIso } from "../../web/domain/policy.ts";
 import { psnr, toY } from "./lib/metrics.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));

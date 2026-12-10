@@ -6,7 +6,7 @@
 // The workers, tile scheduler, protocol and WASM bindings stay private behind
 // it.
 import type { Scale, StudioImage } from "../domain/model";
-import type { PreciseSource } from "../lib/precise";
+import type { PreciseSource } from "../domain/model";
 import { ioForChannels, needsTiling, type IoShape } from "./memory";
 import {
   runSingle,

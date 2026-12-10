@@ -17,11 +17,29 @@ export interface PreciseResult {
   ch: 1 | 3 | 4;
 }
 
+/** Full-depth samples for a 16-bit PNG source. */
+export interface PreciseSource {
+  w: number;
+  h: number;
+  ch: 1 | 3 | 4;
+  /** Full-range 0..65535, interleaved. */
+  samples: Uint16Array;
+}
+
+/** Source facts that outlive the decode call (no buffer-identity side tables). */
+export interface SourceMetadata {
+  /** EXIF PhotographicSensitivity, when the file declared one. */
+  iso?: number;
+  /** Present for 16-bit PNG sources; the 8-bit preview is derived from it. */
+  precise?: PreciseSource;
+}
+
 /** An 8-bit RGBA display/reconstruction image. */
 export interface StudioImage {
   data: Uint8ClampedArray<ArrayBuffer>;
   w: number;
   h: number;
+  metadata?: SourceMetadata;
 }
 
 export type Job =

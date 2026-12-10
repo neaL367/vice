@@ -54,7 +54,8 @@ A stale `next start` from an earlier session can still serve old chunks.
 
 - `app/` — PWA shell, manifest, service-worker registration.
 - `domain/` — shared vocabulary: image/job types and policies; imports nothing.
-- `features/studio/` — the workspace: job state machine, controls, viewport.
+- `application/` — the workspace session: job lifecycle, options, batch, typed errors.
+- `features/studio/` — React components: workspace, dock, viewport, dropzone.
 - `lib/` — platform I/O: PNG codec, EXIF, 16-bit samples, verification, diff.
   16-bit PNG samples are treated as sRGB; a file with non-sRGB gamma, an ICC
   profile, or a transparency chunk is refused with a clear message instead of
