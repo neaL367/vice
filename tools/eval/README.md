@@ -76,7 +76,10 @@ git commit -m "chore: update golden baselines for <reason>"
 
 `photo-baselines.json` stores metrics, not corpus hashes: if a re-download
 replaces a Kodak file, the stored numbers stop being directly comparable. Treat
-a corpus change as a deliberate re-baseline (`--update`) and record why.
+a corpus change as a deliberate re-baseline (`--update`) and record why. A
+non-box degradation gets its own file instead (`photo-baselines.<tag>.json`,
+e.g. `photo-baselines.blur06.json`), so adding blur cases never makes a box
+gate report `MISSING` cases.
 
 ## Native throughput probe
 
@@ -145,11 +148,11 @@ numbers (24 images, 48 cases):
 | 2× | 29.26 | 29.08 (−0.18) | 29.02 (−0.24) | 28.98 (−0.28) |
 | 4× | 25.49 | 25.29 (−0.20) | 25.31 (−0.18) | 25.30 (−0.19) |
 
-So the guarded loop buys **+0.18 dB** over the best fixed kernel here. The
-margin is real but small, and it is not where the product's value lives — the
-guarantees are. Treat these baselines as the control group for future
-hypotheses: anything that cannot beat bicubic + exact sums by a clear margin
-is not buying quality.
+So the guarded loop buys **+0.18 dB at 2× and +0.20 dB at 4×** over the best
+fixed kernel here. The margin is real but small, and it is not where the
+product's value lives — the guarantees are. Treat these baselines as the
+control group for future hypotheses: anything that cannot beat bicubic +
+exact sums by a clear margin is not buying quality.
 
 **Method.** LR = s×s box mean of the truth — the operator the engine assumes.
 PSNR is measured on luma Y against the truth (fidelity, not consistency).
@@ -158,6 +161,30 @@ comparable. *Ringing* is the mean overshoot beyond the truth's own 3×3 range in
 levels/pixel. The gate fails a case on any of: PSNR drop >0.05 dB, edge-PSNR
 drop >0.05 dB, ringing growth >0.15, SSIM drop >0.002, a broken exact-sum
 contract, or a forward residual above 1e-9 (normal runs are ~1e-14).
+
+### Degradation sensitivity
+
+The box row is the contract; it is not the only LR a photo engine will meet.
+Run the same corpus and baselines under the degradations the harness supports:
+
+```sh
+node tools/eval/bench-photos.mjs --degrade box --baselines
+node tools/eval/bench-photos.mjs --degrade bicubic --scales 2 --no-gate
+node tools/eval/bench-photos.mjs --degrade blur:0.6 --scales 2 --baselines
+```
+
+Current 2× numbers (24 Kodak):
+
+| LR | engine | lanczos3 |
+|---|---:|---:|
+| box | 29.26 | 29.08 (+0.18) |
+| bicubic | 29.27 | — |
+| Gaussian 0.6 + box | 26.55 | 26.54 (+0.01) |
+
+The blur row is the honest test: the box advantage collapses to **+0.01 dB**.
+A change that only moves the box row is optimizing the contract, not the photo
+model. The blur run is gated by `photo-baselines.blur06.json`; re-baseline it
+with `--degrade blur:0.6 --scales 2 --update` after an intentional change.
 
 **Extended measurement (report-only).** The same harness also supports:
 

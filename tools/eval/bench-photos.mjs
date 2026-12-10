@@ -211,6 +211,7 @@ function degradedLR(data, w, h, ch, s) {
 const degradeSuffix = DEG.kind === "box" ? "" :
   DEG.kind === "blur" ? `:blur:${DEG.sigma}` :
   DEG.kind === "jpeg" ? `:jpeg:${DEG.q}` : `:${DEG.kind}`;
+const degradeTag = DEG.kind === "box" ? "" : DEGRADE.replace(/[^a-z0-9]/gi, "");
 
 function exactSumError(out, bytes, ow, ch, lw, lh, s) {
   let err = 0;
@@ -367,7 +368,7 @@ for (const corpus of CORPORA) {
     (summary.msPerMP !== undefined ? " | " + summary.msPerMP.toFixed(1) + " ms/MP" : ""));
 
   if (!NO_GATE && !BASELINES_MODE) {
-    const baseFile = baselinePath(HERE, corpus);
+    const baseFile = baselinePath(HERE, corpus, degradeTag);
     if (UPDATE) {
       const prev = fs.existsSync(baseFile) ? JSON.parse(fs.readFileSync(baseFile, "utf8")) : { cases: {} };
       fs.writeFileSync(baseFile, JSON.stringify({
